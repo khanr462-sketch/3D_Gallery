@@ -3,6 +3,8 @@ package com.aetheria.tv;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.PictureInPictureParams;
+import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.media.AudioManager;
 import android.net.Uri;
@@ -53,6 +55,13 @@ public class PlayerActivity extends Activity {
     };
     private static final String[] FIT_ICONS = {"⛶", "▭", "⇔"};
     private static final String[] FIT_NAMES = {"Fill screen", "Fit (original shape)", "Stretch"};
+    private static final String[] ROT_ICONS = {"🔄", "⟷", "⬍"};
+    private static final String[] ROT_NAMES = {"Auto rotate", "Landscape lock", "Portrait lock"};
+    private static final int[] ROT_ORIENT = {
+            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR,
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+    };
 
     private ExoPlayer player;
     private PlayerView playerView;
@@ -62,6 +71,15 @@ public class PlayerActivity extends Activity {
     private TextView infoBtn;
     private TextView fitBtn;
     private int fitIndex = 0;
+    private TextView rotBtn;
+    private int rotIdx = 0;
+    private boolean inPip = false;
+    private final Runnable hideChipsRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!playerView.isControllerFullyVisible()) showChips(false);
+        }
+    };
     private AudioManager audio;
     private Uri mediaUri;
     private boolean locked = false;
@@ -109,6 +127,15 @@ public class PlayerActivity extends Activity {
             }
         });
         addFitButtonNextToTotalTime();
+        addRotateButtonNextToTotalTime();
+        playerView.setControllerVisibilityListener(new PlayerView.ControllerVisibilityListener() {
+            @Override
+            public void onControllerVisibilityChanged(int visibility) {
+                handler.removeCallbacks(hideChipsRunnable);
+                showChips(visibility == View.VISIBLE);
+            }
+        });
+        applyAutoFit(getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT, false);
 
         hint = new TextView(this);
         hint.setTextColor(0xFFFFFFFF);
@@ -145,6 +172,7 @@ public class PlayerActivity extends Activity {
             }
         });
         root.addView(infoBtn);
+        showChips(false);
 
         setContentView(root);
 
@@ -189,6 +217,52 @@ public class PlayerActivity extends Activity {
             ViewGroup parent = (ViewGroup) duration.getParent();
             parent.addView(fitBtn, parent.indexOfChild(duration) + 1);
         }
+    }
+
+    /** One-icon rotate: Auto, Landscape lock, Portrait lock. */
+    private void addRotateButtonNextToTotalTime() {
+        rotBtn = new TextView(this);
+        rotBtn.setText(ROT_ICONS[rotIdx]);
+        rotBtn.setTextSize(20);
+        rotBtn.setTextColor(0xFFFFFFFF);
+        rotBtn.setGravity(Gravity.CENTER);
+        rotBtn.setPadding(18, 6, 18, 6);
+        rotBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                rotIdx = (rotIdx + 1) % ROT_ORIENT.length;
+                setRequestedOrientation(ROT_ORIENT[rotIdx]);
+                rotBtn.setText(ROT_ICONS[rotIdx]);
+                showHint(ROT_NAMES[rotIdx]);
+            }
+        });
+        View duration = playerView.findViewById(androidx.media3.ui.R.id.exo_duration);
+        if (duration != null && duration.getParent() instanceof ViewGroup) {
+            ViewGroup parent = (ViewGroup) duration.getParent();
+            parent.addView(rotBtn, parent.indexOfChild(duration) + 2);
+        }
+    }
+
+    /** Portrait: Fit so the whole picture shows. Landscape: Fill. The fit icon can still change it. */
+    private void applyAutoFit(boolean portrait, boolean announce) {
+        fitIndex = portrait ? 1 : 0;
+        if (playerView != null) playerView.setResizeMode(FIT_MODES[fitIndex]);
+        if (fitBtn != null) fitBtn.setText(FIT_ICONS[fitIndex]);
+        if (announce) showHint(FIT_NAMES[fitIndex]);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyAutoFit(newConfig.orientation == Configuration.ORIENTATION_PORTRAIT, true);
+    }
+
+    /** Floating icons follow the playback controls: shown with them, hidden when they hide. */
+    private void showChips(boolean on) {
+        int v = (on && !inPip) ? View.VISIBLE : View.GONE;
+        lockBtn.setVisibility(v);
+        minBtn.setVisibility(v);
+        infoBtn.setVisibility(v);
     }
 
     private TextView makeChip(String text, int gravity) {
@@ -260,6 +334,9 @@ public class PlayerActivity extends Activity {
             case MotionEvent.ACTION_UP: {
                 if (locked) {
                     showHint("🔒 Locked — tap 🔒 to unlock");
+                    showChips(true);
+                    handler.removeCallbacks(hideChipsRunnable);
+                    handler.postDelayed(hideChipsRunnable, 3000);
                     return true;
                 }
                 if (!moved) {
@@ -347,9 +424,8 @@ public class PlayerActivity extends Activity {
     @Override
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode) {
         int vis = isInPictureInPictureMode ? View.GONE : View.VISIBLE;
-        lockBtn.setVisibility(vis);
-        minBtn.setVisibility(vis);
-        infoBtn.setVisibility(vis);
+        inPip = isInPictureInPictureMode;
+        showChips(false);
         hint.setVisibility(View.GONE);
         if (isInPictureInPictureMode) {
             playerView.hideController();

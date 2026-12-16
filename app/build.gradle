@@ -18,6 +18,19 @@ android {
         versionName '1.0.' + (buildNumber ?: '0')
     }
 
+    // Signing: the key comes from GitHub secrets (see the workflow). Without the key file the build uses the default debug key.
+    def ciKey = file('aetheria-ci.jks')
+    if (ciKey.exists()) {
+        signingConfigs {
+            debug {
+                storeFile ciKey
+                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: ''
+                keyAlias System.getenv('ANDROID_KEY_ALIAS') ?: 'aetheria'
+                keyPassword System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: ''
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
