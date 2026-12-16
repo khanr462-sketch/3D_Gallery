@@ -2,17 +2,21 @@ package com.aetheria.tv;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.PictureInPictureParams;
 import android.database.Cursor;
 import android.media.AudioManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.util.Rational;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
@@ -23,27 +27,41 @@ import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 import java.util.Locale;
 
 /**
  * Built-in video player (Media3 / ExoPlayer) for formats the WebView cannot play, such as MKV.
- * Gestures match the in-app player:
  *   swipe left/right  = back / forward 30 s (a longer swipe = 1 min)
- *   swipe up/down, left half  = brightness
- *   swipe up/down, right half = volume
+ *   swipe up/down, left half  = brightness; right half = volume
  *   tap = show or hide controls
  *   🔒 = lock the screen (touch is ignored until 🔒 is tapped again)
+ *   ⛶ / ▭ / ⇔ (next to the total time) = Fill / Fit / Stretch, one tap cycles
+ *   ⧉ = minimize to a small floating window over other apps (picture-in-picture)
  *   ℹ  = file properties
+ * Leaving the app while a video plays also minimizes it; tap the small window to return to full screen.
  */
 public class PlayerActivity extends Activity {
 
     public static final String EXTRA_URI = "uri";
 
+    private static final int[] FIT_MODES = {
+            AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+            AspectRatioFrameLayout.RESIZE_MODE_FIT,
+            AspectRatioFrameLayout.RESIZE_MODE_FILL
+    };
+    private static final String[] FIT_ICONS = {"⛶", "▭", "⇔"};
+    private static final String[] FIT_NAMES = {"Fill screen", "Fit (original shape)", "Stretch"};
+
     private ExoPlayer player;
     private PlayerView playerView;
     private TextView hint;
     private TextView lockBtn;
+    private TextView minBtn;
+    private TextView infoBtn;
+    private TextView fitBtn;
+    private int fitIndex = 0;
     private AudioManager audio;
     private Uri mediaUri;
     private boolean locked = false;
@@ -80,15 +98,17 @@ public class PlayerActivity extends Activity {
 
         playerView = new PlayerView(this);
         playerView.setControllerShowTimeoutMs(4000);
+        playerView.setResizeMode(FIT_MODES[fitIndex]);
         root.addView(playerView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        // Child controls (play/pause, seek bar) still receive their own taps; empty areas come here.
+        // Child controls (play/pause, seek bar) still get their own taps; empty areas come here.
         playerView.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent e) {
                 return onGesture(e);
             }
         });
+        addFitButtonNextToTotalTime();
 
         hint = new TextView(this);
         hint.setTextColor(0xFFFFFFFF);
@@ -108,7 +128,16 @@ public class PlayerActivity extends Activity {
         });
         root.addView(lockBtn);
 
-        TextView infoBtn = makeChip("ℹ", Gravity.TOP | Gravity.END);
+        minBtn = makeChip("⧉", Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        minBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                enterMiniWindow();
+            }
+        });
+        root.addView(minBtn);
+
+        infoBtn = makeChip("ℹ", Gravity.TOP | Gravity.END);
         infoBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -136,6 +165,30 @@ public class PlayerActivity extends Activity {
         player.setMediaItem(MediaItem.fromUri(mediaUri));
         player.prepare();
         player.play();
+    }
+
+    /** Adds the one-icon Fill / Fit / Stretch toggle right after the total time in the controller. */
+    private void addFitButtonNextToTotalTime() {
+        fitBtn = new TextView(this);
+        fitBtn.setText(FIT_ICONS[fitIndex]);
+        fitBtn.setTextSize(20);
+        fitBtn.setTextColor(0xFFFFFFFF);
+        fitBtn.setGravity(Gravity.CENTER);
+        fitBtn.setPadding(18, 6, 18, 6);
+        fitBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                fitIndex = (fitIndex + 1) % FIT_MODES.length;
+                playerView.setResizeMode(FIT_MODES[fitIndex]);
+                fitBtn.setText(FIT_ICONS[fitIndex]);
+                showHint(FIT_NAMES[fitIndex]);
+            }
+        });
+        View duration = playerView.findViewById(androidx.media3.ui.R.id.exo_duration);
+        if (duration != null && duration.getParent() instanceof ViewGroup) {
+            ViewGroup parent = (ViewGroup) duration.getParent();
+            parent.addView(fitBtn, parent.indexOfChild(duration) + 1);
+        }
     }
 
     private TextView makeChip(String text, int gravity) {
@@ -260,6 +313,52 @@ public class PlayerActivity extends Activity {
         }
     }
 
+    /** Minimize to a small window over other apps. Tapping that window returns to full screen. */
+    private void enterMiniWindow() {
+        if (Build.VERSION.SDK_INT < 26) {
+            showHint("Mini window needs Android 8 or newer");
+            return;
+        }
+        Rational ratio = new Rational(16, 9);
+        if (player != null) {
+            VideoSize vs = player.getVideoSize();
+            if (vs.width > 0 && vs.height > 0) {
+                try {
+                    ratio = new Rational(vs.width, vs.height);
+                } catch (IllegalArgumentException ignored) {
+                    ratio = new Rational(16, 9);
+                }
+            }
+        }
+        try {
+            enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(ratio).build());
+        } catch (IllegalArgumentException e) {
+            enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9)).build());
+        }
+    }
+
+    /** Pressing Home while a video plays also minimizes it. */
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (player != null && player.isPlaying()) enterMiniWindow();
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode) {
+        int vis = isInPictureInPictureMode ? View.GONE : View.VISIBLE;
+        lockBtn.setVisibility(vis);
+        minBtn.setVisibility(vis);
+        infoBtn.setVisibility(vis);
+        hint.setVisibility(View.GONE);
+        if (isInPictureInPictureMode) {
+            playerView.hideController();
+        } else {
+            locked = false;
+            lockBtn.setText("🔓");
+        }
+    }
+
     private void showProperties() {
         String name = "—";
         long size = -1;
@@ -311,9 +410,10 @@ public class PlayerActivity extends Activity {
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     }
 
+    /** Pause only when the activity is really hidden; a mini window keeps playing. */
     @Override
-    protected void onPause() {
-        super.onPause();
+    protected void onStop() {
+        super.onStop();
         if (player != null) player.pause();
     }
 
