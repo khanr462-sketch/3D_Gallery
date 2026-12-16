@@ -1,0 +1,37 @@
+plugins {
+    id 'com.android.application' version '8.5.2'
+}
+
+// Set by the GitHub workflow. Locally they are empty and the build falls back to version 1.
+def buildNumber = System.getenv('GITHUB_RUN_NUMBER')
+
+android {
+    namespace 'com.aetheria.tv'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.aetheria.tv'
+        minSdk 24
+        targetSdk 34
+        // Each CI run gets a higher number, so every new APK installs as an update.
+        versionCode (buildNumber ? buildNumber.toInteger() : 1)
+        versionName '1.0.' + (buildNumber ?: '0')
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // Built-in player (Media3 / ExoPlayer): plays MKV and more than the WebView can
+    implementation 'androidx.media3:media3-exoplayer:1.4.1'
+    implementation 'androidx.media3:media3-ui:1.4.1'
+}

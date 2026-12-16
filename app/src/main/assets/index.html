@@ -1,0 +1,4112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script>
+(function(){
+  function show(msg){
+    try{
+      var d=document.getElementById('bootError');
+      if(!d){d=document.createElement('div');d.id='bootError';
+        d.style.cssText='position:fixed;left:0;right:0;top:0;bottom:0;z-index:99999;background:#061924;color:#00F0FF;font:14px sans-serif;padding:24px;overflow:auto;white-space:pre-wrap';
+        (document.body||document.documentElement).appendChild(d);}
+      d.textContent='Aetheria could not start.\n\n'+msg;
+    }catch(e){}
+  }
+  window.addEventListener('error',function(e){show((e.message||'Error')+' @ '+(e.lineno||'?'));});
+  window.addEventListener('unhandledrejection',function(e){show('Promise error: '+(e.reason&&e.reason.message||e.reason));});
+  window.aetheriaBootOK=false;
+  setTimeout(function(){ if(!window.aetheriaBootOK){ var d=document.getElementById('bootError'); var ua=navigator.userAgent||''; if(!d) show((window.aetheriaBootStarted?'The script started but stopped partway.':'The script was never read by this WebView (likely a syntax this WebView does not support).')+'\n\nDevice: '+ua); } },6000);
+})();
+</script>
+
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Aetheria 3D TV Gallery Studio</title>
+  <style>
+    :root {
+      --bg-blur: 28px;
+      --frame-radius: 16px;
+      --frame-thickness: 2px;
+      --frame-style: solid;
+      --accent: #00f0ff;
+      --accent-glow: rgba(var(--accent-rgb), 0.45);
+      --glass: rgba(12, 18, 32, 0.85);
+      --glass-border: rgba(var(--accent-rgb), 0.28);
+      --stage-zoom: 1;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #060913;
+      color: #eef6ff;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      user-select: none;
+    }
+
+    /* Overscanned, GPU-isolated blurred backdrop */
+    .bg-blur-wrapper {
+      position: fixed;
+      top: 0; right: 0; bottom: 0; left: 0;
+      overflow: hidden;
+      pointer-events: none;
+      z-index: 0;
+      contain: strict;
+    }
+
+    .bg-blur-layer {
+      position: absolute;
+      top: -80px;
+      left: -80px;
+      right: -80px;
+      bottom: -80px;
+      width: calc(100% + 160px);
+      height: calc(100% + 160px);
+      object-fit: cover;
+      filter: blur(var(--bg-blur)) brightness(0.55) saturate(1.25);
+      transform: translate3d(0, 0, 0) scale(1.06);
+      will-change: transform, opacity;
+      backface-visibility: hidden;
+      transition: opacity 0.55s ease;
+    }
+
+    /* Main Stage with Screen Zoom */
+    #stage {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 64px 20px 84px;
+      perspective: 1400px;
+      transform: scale(var(--stage-zoom));
+      transform-origin: center center;
+      transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), padding 0.3s ease;
+    }
+
+    #stage.fullscreen-mode {
+      padding: 0;
+    }
+
+    /* Empty / Permission Prompt */
+    #storageEmptyState {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 12px;
+      padding: 28px;
+      border-radius: 18px;
+      background: var(--glass);
+      border: 1px solid var(--glass-border);
+      max-width: 360px;
+      z-index: 5;
+    }
+
+    /* 1. Video Flow (Single View) */
+    .media-frame {
+      position: relative;
+      max-width: 100%;
+      max-height: 100%;
+      border-radius: var(--frame-radius);
+      border: var(--frame-thickness) var(--frame-style) var(--accent);
+      box-shadow: 0 0 28px var(--accent-glow), inset 0 0 12px rgba(var(--accent-rgb), 0.15);
+      overflow: hidden;
+      background: rgba(5, 8, 18, 0.65);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform: translateZ(0);
+    }
+
+    .media-frame.fit-screen {
+      width: 100%;
+      height: 100%;
+    }
+
+    .media-frame img,
+    .media-frame video {
+      max-width: 100%;
+      max-height: calc(100vh - 150px);
+      display: block;
+      object-fit: contain;
+      transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.4s ease, filter 0.3s ease;
+    }
+
+    .media-frame.fit-screen img,
+    .media-frame.fit-screen video {
+      width: 100%;
+      height: 100%;
+      max-height: 100%;
+      object-fit: cover;
+    }
+
+    .media-meta-badge {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      background: rgba(6, 9, 19, 0.78);
+      border: 1px solid rgba(var(--accent-rgb), 0.22);
+      font-size: 0.74rem;
+      color: #d7e6ff;
+      z-index: 4;
+    }
+
+    .auto-enhance {
+      filter: contrast(1.08) saturate(1.18) brightness(1.03);
+      object-position: center 22% !important;
+    }
+
+    /* Entrance Animations */
+    @keyframes animFlyIn { from { opacity: 0; transform: translate3d(80px, 0, -120px) scale(0.92); } to { opacity: 1; transform: translate3d(0,0,0) scale(1); } }
+    @keyframes animRoll { from { opacity: 0; transform: rotate(-12deg) scale(0.85); } to { opacity: 1; transform: rotate(0) scale(1); } }
+    @keyframes animRiseUp { from { opacity: 0; transform: translateY(50px) scale(0.95); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    @keyframes animFlip3D { from { opacity: 0; transform: rotateY(55deg) scale(0.9); } to { opacity: 1; transform: rotateY(0) scale(1); } }
+    @keyframes animZoomWarp { from { opacity: 0; transform: scale(1.25); } to { opacity: 1; transform: scale(1); } }
+    @keyframes animFade { from { opacity: 0; } to { opacity: 1; } }
+
+    .anim-fly { animation: animFlyIn 0.55s ease both; }
+    .anim-roll { animation: animRoll 0.55s ease both; }
+    .anim-rise { animation: animRiseUp 0.55s ease both; }
+    .anim-flip { animation: animFlip3D 0.6s ease both; }
+    .anim-zoom { animation: animZoomWarp 0.6s ease both; }
+    .anim-fade { animation: animFade 0.5s ease both; }
+
+    /* 2. Interactive 3D Carousel View (1 Front + 2 Preview Background Pics) */
+    #view3D {
+      display: none;
+      position: relative;
+      width: 100%;
+      height: 100%;
+      transform-style: preserve-3d;
+      align-items: center;
+      justify-content: center;
+    }
+    #view3D.active { display: flex; }
+
+    .carousel-card {
+      position: absolute;
+      width: min(72vw, 660px);
+      height: min(66vh, 450px);
+      border-radius: var(--frame-radius);
+      border: var(--frame-thickness) var(--frame-style) var(--accent);
+      box-shadow: 0 18px 45px rgba(0, 0, 0, 0.75), 0 0 22px var(--accent-glow);
+      overflow: hidden;
+      background: #080d1a;
+      transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.35s ease;
+      cursor: pointer;
+      backface-visibility: hidden;
+      will-change: transform, opacity;
+    }
+
+    .carousel-card.fit-screen {
+      width: 90vw;
+      height: 80vh;
+    }
+
+    .carousel-card img,
+    .carousel-card video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    /* 3. 3D Spatial Layout (1 Front + 2 Preview Background Pics) */
+    #spatial3DStage {
+      display: none;
+      position: relative;
+      width: 100%;
+      height: 100%;
+      transform-style: preserve-3d;
+      align-items: center;
+      justify-content: center;
+    }
+    #spatial3DStage.active { display: flex; }
+
+    .spatial-tile {
+      position: absolute;
+      border-radius: var(--frame-radius);
+      border: var(--frame-thickness) var(--frame-style) var(--accent);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7), 0 0 16px var(--accent-glow);
+      overflow: hidden;
+      background: rgba(10, 15, 28, 0.85);
+      transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1), width 0.35s ease, height 0.35s ease, opacity 0.35s ease;
+      cursor: pointer;
+      backface-visibility: hidden;
+      will-change: transform, opacity;
+    }
+
+    .spatial-tile.is-front {
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.9), 0 0 32px var(--accent);
+      z-index: 15 !important;
+    }
+
+    .spatial-tile img,
+    .spatial-tile video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    /* Shape Masks */
+    .shape-circle { border-radius: 50% !important; aspect-ratio: 1 / 1; }
+    .shape-triangle { clip-path: polygon(50% 4%, 4% 96%, 96% 96%); border: none !important; }
+    .shape-hexagon { clip-path: polygon(25% 4%, 75% 4%, 98% 50%, 75% 96%, 25% 96%, 2% 50%); border: none !important; }
+    .shape-diamond { clip-path: polygon(50% 2%, 98% 50%, 50% 98%, 2% 50%); border: none !important; }
+
+    /* Floating Words Overlay */
+    #floatingWords {
+      position: fixed;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 5;
+      pointer-events: none;
+      text-align: center;
+      font-size: clamp(1.2rem, 3vw, 2.4rem);
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: #ffffff;
+      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.85), 0 0 20px var(--accent-glow);
+      padding: 8px 18px;
+      max-width: 90vw;
+    }
+    .words-top { top: 68px; }
+    .words-center { top: 50%; transform: translate(-50%, -50%) !important; }
+    .words-bottom { bottom: 86px; }
+    .font-scifi { font-family: 'Orbitron', system-ui, sans-serif; text-transform: uppercase; }
+    .font-elegant { font-family: Georgia, serif; font-style: italic; }
+    .font-clean { font-family: system-ui, sans-serif; }
+
+    /* Top Bar */
+    #topBar {
+      position: fixed;
+      top: 10px;
+      left: 12px;
+      right: 12px;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 14px;
+      background: var(--glass);
+      border: 1px solid var(--glass-border);
+      transform: translateZ(0);
+      transition: transform 0.3s ease, opacity 0.3s ease;
+    }
+
+    #topBar.minimized {
+      transform: translateY(-130%);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    #restoreTopBtn {
+      position: fixed;
+      top: 10px;
+      right: 12px;
+      z-index: 32;
+      display: none;
+    }
+
+    .brand {
+      font-weight: 700;
+      font-size: 0.88rem;
+      letter-spacing: 0.05em;
+      color: var(--accent);
+      white-space: nowrap;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Folder Dropdown under Top-Right Menu Icon Title ("Folder") */
+    .folder-dropdown-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .folder-dropdown-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(var(--accent-rgb), 0.14);
+      border: 1px solid var(--accent);
+      color: #ffffff;
+      font-weight: 600;
+      font-size: 0.8rem;
+      padding: 6px 11px;
+      border-radius: 10px;
+      max-width: 44vw;
+    }
+
+    .folder-dropdown-btn span.folder-label-txt {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    #folderDropdownPanel, #trayFolderPanel {
+      display: none;
+      position: absolute;
+      top: 42px;
+      right: 0;
+      width: min(300px, 84vw);
+      max-height: 62vh;
+      overflow-y: auto;
+      background: rgba(9, 15, 29, 0.97);
+      border: 1px solid var(--accent);
+      border-radius: 14px;
+      padding: 8px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.85), 0 0 18px var(--accent-glow);
+      z-index: 50;
+    }
+
+    #folderDropdownPanel.open, #trayFolderPanel.open {
+      display: block;
+    }
+
+    .folder-dd-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 10px;
+      border-radius: 9px;
+      cursor: pointer;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      font-size: 0.8rem;
+      color: #eef6ff;
+    }
+
+    .folder-dd-item:last-child { border-bottom: none; }
+    .folder-dd-item:hover, .folder-dd-item.active {
+      background: rgba(var(--accent-rgb), 0.18);
+      color: var(--accent);
+    }
+
+    /* ======================================================================
+       REQUIREMENT 1, 2 & 3: FULLSCREEN FOLDER TRAY OVERLAY
+       (Square, Triangle, Diamond scroll view; 1-click inline video play;
+        2-click open with sound / open image in selected menu mode;
+        multi-select + Delete dropdown with Copy To, Move To, Create New Folder, Delete)
+       ====================================================================== */
+    #folderTrayOverlay {
+      display: none;
+      position: fixed;
+      top: 0; right: 0; bottom: 0; left: 0;
+      z-index: 55;
+      background: rgba(5, 8, 17, 0.97);
+      flex-direction: column;
+      padding: 12px;
+    }
+    #folderTrayOverlay.open {
+      display: flex;
+    }
+
+    .tray-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(var(--accent-rgb), 0.24);
+      flex-wrap: wrap;
+    }
+
+    .tray-shape-pills {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .tray-shape-btn {
+      padding: 5px 9px;
+      font-size: 0.74rem;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      color: #cfe4ff;
+    }
+    .tray-shape-btn.active {
+      background: rgba(var(--accent-rgb), 0.22);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 700;
+    }
+
+    .tray-scroll-grid {
+      flex: 1;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+      gap: 12px;
+      padding: 12px 2px 84px;
+      align-content: start;
+    }
+
+    .tray-cell {
+      position: relative;
+      width: 100%;
+      padding-bottom: 100%;
+      background: #0b1324;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 2px solid rgba(var(--accent-rgb), 0.22);
+      cursor: pointer;
+      transition: transform 0.18s ease, border-color 0.2s ease;
+    }
+
+    .tray-cell.selected {
+      border-color: #00ff88;
+      box-shadow: 0 0 18px rgba(0, 255, 136, 0.55);
+      transform: scale(0.95);
+    }
+
+    .tray-cell.playing-inline {
+      border-color: var(--accent);
+      box-shadow: 0 0 20px var(--accent-glow);
+    }
+
+    .tray-cell-inner {
+      position: absolute;
+      top: 0; right: 0; bottom: 0; left: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    /* Square, Triangle, and Diamond Tray Shapes */
+    .tray-shape-square .tray-cell {
+      border-radius: 12px;
+    }
+
+    .tray-shape-triangle .tray-cell {
+      border: none;
+      background: transparent;
+    }
+    .tray-shape-triangle .tray-cell-inner {
+      clip-path: polygon(50% 4%, 4% 96%, 96% 96%);
+      background: #0d172c;
+    }
+    .tray-shape-triangle .tray-cell.selected .tray-cell-inner {
+      outline: 3px solid #00ff88;
+    }
+
+    .tray-shape-diamond .tray-cell {
+      border: none;
+      background: transparent;
+    }
+    .tray-shape-diamond .tray-cell-inner {
+      clip-path: polygon(50% 2%, 98% 50%, 50% 98%, 2% 50%);
+      background: #0d172c;
+    }
+
+    .tray-cell-inner img,
+    .tray-cell-inner video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .tray-video-badge {
+      position: absolute;
+      bottom: 6px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(4, 8, 18, 0.82);
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      font-size: 0.65rem;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+
+    .tray-check-badge {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: rgba(5, 10, 20, 0.78);
+      border: 1.5px solid rgba(255, 255, 255, 0.55);
+      color: #fff;
+      font-size: 0.74rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 4;
+    }
+
+    .tray-cell.selected .tray-check-badge {
+      background: #00ff88;
+      border-color: #00ff88;
+      color: #04120b;
+      font-weight: 800;
+    }
+
+    /* Requirement 3: Delete Icon Dropdown appearing after selecting 1 or multiple items */
+    .tray-action-bar {
+      display: none;
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 60;
+      background: rgba(10, 17, 32, 0.96);
+      border: 1px solid var(--accent);
+      box-shadow: 0 12px 35px rgba(0, 0, 0, 0.9), 0 0 20px var(--accent-glow);
+      border-radius: 16px;
+      padding: 8px 14px;
+      align-items: center;
+      gap: 10px;
+    }
+    .tray-action-bar.visible {
+      display: flex;
+    }
+
+    .delete-dd-wrap {
+      position: relative;
+    }
+
+    #deleteActionDropdown {
+      display: none;
+      position: absolute;
+      bottom: 46px;
+      right: 0;
+      width: 210px;
+      background: #091122;
+      border: 1px solid var(--accent);
+      border-radius: 12px;
+      padding: 6px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.92);
+      z-index: 65;
+    }
+    #deleteActionDropdown.open {
+      display: block;
+    }
+
+    .del-dd-opt {
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: none;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 0.82rem;
+      color: #eef6ff;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .del-dd-opt:last-child { border-bottom: none; }
+    .del-dd-opt:hover { background: rgba(var(--accent-rgb), 0.16); color: var(--accent); }
+    .del-dd-opt.danger { color: #ff5c7a; }
+
+    /* Destination Folder Picker Sub-Modal for Copy To / Move To */
+    #destFolderModal {
+      display: none;
+      position: fixed;
+      top: 0; right: 0; bottom: 0; left: 0;
+      z-index: 75;
+      background: rgba(4, 7, 15, 0.88);
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+    #destFolderModal.open { display: flex; }
+
+    .dest-card {
+      width: min(360px, 92vw);
+      max-height: 75vh;
+      background: #0b1326;
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .dest-list {
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 45vh;
+    }
+
+    /* Fullscreen Double-Click Sound Video Modal */
+    #soundVideoModal {
+      display: none;
+      position: fixed;
+      top: 0; right: 0; bottom: 0; left: 0;
+      z-index: 80;
+      background: #000000;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    #soundVideoModal.open { display: flex; }
+
+    #soundVideoPlayer {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: #000;
+    }
+
+    .sound-video-top {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 85;
+      padding: 8px 12px;
+      border-radius: 12px;
+      background: rgba(8, 13, 26, 0.78);
+      border: 1px solid var(--glass-border);
+    }
+
+    /* Persistent Bottom Controls */
+    #bottomControls {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translate3d(-50%, 0, 0);
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 11px;
+      border-radius: 999px;
+      background: var(--glass);
+      border: 1px solid var(--glass-border);
+      will-change: transform;
+      max-width: 96vw;
+    }
+
+    button, .btn {
+      background: rgba(255, 255, 255, 0.09);
+      color: #eef6ff;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 10px;
+      padding: 7px 9px;
+      font-size: 0.8rem;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.2s, border-color 0.2s;
+    }
+    button:hover { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.16); }
+
+    .zoom-badge {
+      font-size: 0.74rem;
+      color: var(--accent);
+      min-width: 36px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Drawer Backdrop & Drawer */
+    #drawerBackdrop {
+      display: none;
+      position: fixed;
+      top: 0; right: 0; bottom: 0; left: 0;
+      background: rgba(3, 6, 14, 0.45);
+      z-index: 57;
+    }
+    #drawerBackdrop.open { display: block; }
+
+    #drawer {
+      position: fixed;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: min(350px, 88vw);
+      z-index: 58;
+      background: rgba(9, 14, 26, 0.97);
+      border-right: 1px solid var(--glass-border);
+      padding: 14px;
+      overflow-y: auto;
+      transform: translateX(-105%);
+      transition: transform 0.28s ease;
+      color-scheme: dark;
+    }
+    #drawer.open { transform: translateX(0); }
+
+    .drawer-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+    }
+
+    .menu-accordion {
+      margin-bottom: 8px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+      transition: border-color 0.25s ease;
+    }
+
+    .menu-accordion.open {
+      border-color: var(--accent);
+      background: rgba(var(--accent-rgb), 0.05);
+    }
+
+    .menu-acc-header {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 11px 12px;
+      background: transparent;
+      border: none;
+      border-radius: 0;
+      font-weight: 600;
+      font-size: 0.85rem;
+      color: #eef6ff;
+      text-align: left;
+    }
+
+    .menu-acc-header .chevron {
+      color: var(--accent);
+      transition: transform 0.25s ease;
+    }
+
+    .menu-accordion.open .menu-acc-header .chevron {
+      transform: rotate(180deg);
+    }
+
+    .menu-acc-body {
+      display: none;
+      padding: 10px 12px 12px;
+      border-top: 1px solid rgba(255, 255, 255, 0.07);
+    }
+
+    .menu-accordion.open .menu-acc-body {
+      display: block;
+    }
+
+    .field-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      color: #b9cde8;
+      margin: 6px 0 4px;
+    }
+
+    /* Custom Inline Dark Selectors */
+    .custom-select {
+      position: relative;
+      width: 100%;
+      margin-bottom: 4px;
+    }
+
+    .custom-select-trigger {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #0c1528;
+      color: #eef6ff;
+      border: 1px solid rgba(var(--accent-rgb), 0.32);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.82rem;
+      cursor: pointer;
+    }
+
+    .custom-select-list {
+      display: none;
+      flex-direction: column;
+      background: #091020;
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      margin-top: 4px;
+      overflow: hidden;
+    }
+
+    .custom-select.open .custom-select-list {
+      display: flex;
+    }
+
+    .custom-select-opt {
+      padding: 8px 10px;
+      font-size: 0.8rem;
+      color: #d7e6ff;
+      cursor: pointer;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .custom-select-opt:last-child { border-bottom: none; }
+    .custom-select-opt:hover, .custom-select-opt.selected {
+      background: rgba(var(--accent-rgb), 0.18);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .menu-acc-body input[type="range"],
+    .menu-acc-body input[type="text"] {
+      width: 100%;
+      background: #0c1528;
+      color: #fff;
+      border: 1px solid rgba(var(--accent-rgb), 0.32);
+      border-radius: 8px;
+      padding: 7px 9px;
+      font-size: 0.82rem;
+    }
+
+    .row-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+    /* ===== v4: tray polish — transitions matched to the action menu, no dead space ===== */
+    @keyframes trayIn  { from { opacity: 0; transform: translateY(18px) scale(.985); } to { opacity: 1; transform: none; } }
+    @keyframes trayOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(14px) scale(.985); } }
+    @keyframes barIn   { from { opacity: 0; transform: translate(-50%, 24px); } to { opacity: 1; transform: translate(-50%, 0); } }
+    @keyframes ddIn    { from { opacity: 0; transform: translateY(8px) scale(.96); } to { opacity: 1; transform: none; } }
+    @keyframes tileIn  { from { opacity: 0; transform: translateY(14px) scale(.94); } to { opacity: 1; transform: none; } }
+    @keyframes headIn  { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: none; } }
+
+    #folderTrayOverlay { background: #050811; }
+    #folderTrayOverlay.open { animation: trayIn .34s cubic-bezier(.22,1,.36,1) both; }
+    #folderTrayOverlay.closing { animation: trayOut .24s ease both; }
+
+    /* Header: one clean row + a single scrollable pill row, no vertical text wrap */
+    .tray-header {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 10px;
+      padding: 4px 2px 12px;
+      animation: headIn .4s ease .05s both;
+    }
+    .tray-header > div:first-child { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .tray-header > div:first-child > div { flex: 1; min-width: 0; }
+    #trayFolderTitle { font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #trayFolderSub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tray-shape-pills {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding: 2px 0 4px;
+    }
+    .tray-shape-pills::-webkit-scrollbar { display: none; }
+    .tray-shape-btn, #traySelectToggleBtn {
+      flex: 0 0 auto;
+      white-space: nowrap;
+      transition: background .25s ease, border-color .25s ease, color .25s ease, transform .18s ease;
+    }
+    .tray-shape-btn:active, #traySelectToggleBtn:active { transform: scale(.94); }
+
+    /* Grid: fill the space, no oversized bottom gap */
+    .tray-scroll-grid {
+      grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+      gap: 10px;
+      padding: 14px 2px 110px;
+      align-content: start;
+    }
+    .tray-cell { border-radius: 14px; }
+    .tray-shape-triangle .tray-cell,
+    .tray-shape-diamond .tray-cell { background: transparent; }
+
+    /* Tiles stagger in on open only (not on every re-render) */
+    .tray-scroll-grid.animate-in .tray-cell {
+      animation: tileIn .45s cubic-bezier(.22,1,.36,1) backwards;
+      animation-delay: calc(var(--i, 0) * 32ms + 80ms);
+    }
+
+    /* Action bar + dropdown mirror the drawer's easing */
+    .tray-action-bar.visible { animation: barIn .36s cubic-bezier(.22,1,.36,1) both; }
+    #deleteActionDropdown.open { animation: ddIn .22s cubic-bezier(.22,1,.36,1) both; transform-origin: bottom right; }
+    .del-dd-opt { transition: background .2s ease, color .2s ease; }
+
+    /* ===== v5 ===== */
+    /* Hexagon + star tray shapes (sci-fi): clipped tiles with neon glow instead of a hard border */
+    .tray-shape-hexagon .tray-cell,
+    .tray-shape-star .tray-cell {
+      border: none; background: transparent; border-radius: 0;
+      filter: drop-shadow(0 0 6px var(--accent-glow));
+    }
+    .tray-shape-hexagon .tray-cell.selected,
+    .tray-shape-star .tray-cell.selected,
+    .tray-shape-hexagon .tray-cell.playing-inline,
+    .tray-shape-star .tray-cell.playing-inline {
+      box-shadow: none;
+      filter: drop-shadow(0 0 7px rgba(0, 255, 136, 0.75));
+    }
+    .tray-shape-hexagon .tray-cell-inner {
+      clip-path: polygon(25% 0%, 75% 0%, 100% 50%, 75% 100%, 25% 100%, 0% 50%);
+      background: #0d172c;
+    }
+    .tray-shape-star .tray-cell-inner {
+      clip-path: polygon(50% 0%, 62% 33%, 98% 35%, 70% 56%, 79% 90%, 50% 71%, 21% 90%, 30% 56%, 2% 35%, 38% 33%);
+      background: #0d172c;
+    }
+
+    /* Single view: tap-to-pause surface so horizontal swipes reach the stage */
+    .swipe-shield { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 3; cursor: pointer; touch-action: pan-y; background: transparent; }
+
+    /* Animation speed: every entrance/transition duration is divided by --spd (1 = 100%) */
+    :root { --spd: 1; }
+    .anim-fly, .anim-roll, .anim-rise { animation-duration: calc(0.55s / var(--spd)); }
+    .anim-flip, .anim-zoom { animation-duration: calc(0.6s / var(--spd)); }
+    .anim-fade { animation-duration: calc(0.5s / var(--spd)); }
+    .carousel-card, .spatial-tile { transition-duration: calc(0.45s / var(--spd)); }
+    .media-frame img, .media-frame video { transition-duration: calc(0.5s / var(--spd)); }
+    #folderTrayOverlay.open { animation-duration: calc(0.34s / var(--spd)); }
+    #folderTrayOverlay.closing { animation-duration: calc(0.24s / var(--spd)); }
+    .tray-action-bar.visible { animation-duration: calc(0.36s / var(--spd)); }
+    #deleteActionDropdown.open { animation-duration: calc(0.22s / var(--spd)); }
+    .tray-scroll-grid.animate-in .tray-cell {
+      animation-duration: calc(0.45s / var(--spd));
+      animation-delay: calc((var(--i, 0) * 32ms + 80ms) / var(--spd));
+    }
+
+    /* ===== v7 ===== */
+    #brightnessVeil { position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: #000; opacity: 0; pointer-events: none; z-index: 6; }
+    #gestureHud {
+      position: fixed; top: 50%; left: 50%;
+      transform: translate(-50%, -50%) scale(.96);
+      z-index: 70; min-width: 170px; padding: 12px 16px; border-radius: 14px;
+      background: rgba(8, 13, 26, .88); border: 1px solid var(--glass-border);
+      color: #eef6ff; font-size: .9rem; font-weight: 600; text-align: center;
+      opacity: 0; pointer-events: none; transition: opacity .2s ease, transform .2s ease;
+    }
+    #gestureHud.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    #gestureHud .bar { display: none; height: 6px; margin-top: 8px; border-radius: 4px; background: rgba(255,255,255,.15); overflow: hidden; }
+    #gestureHud .fill { height: 100%; width: 0; background: var(--accent); box-shadow: 0 0 10px var(--accent-glow); transition: width .08s linear; }
+
+    /* ===== v8 ===== */
+    :root { --accent-rgb: 0, 240, 255; --bg-base: #060913; }
+    html, body { background: var(--bg-base) !important; }
+    #floatingWords { display: none !important; }
+
+    /* Video tile label: ▶ icon + file name scrolling across */
+    .tray-video-badge {
+      left: 8px; right: 8px; bottom: 6px; transform: none; width: auto;
+      display: flex; align-items: center; gap: 6px;
+      padding: 3px 8px; overflow: hidden; border-radius: 999px;
+      font-size: .66rem; white-space: nowrap;
+    }
+    .tray-video-badge .tv-ico { flex: 0 0 auto; font-size: .72rem; }
+    .tray-video-badge .tv-mq { flex: 1; min-width: 0; overflow: hidden; }
+    .tray-video-badge .tv-track {
+      display: inline-flex; white-space: nowrap;
+      animation: tvScroll 10s linear infinite;
+    }
+    @keyframes tvScroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+
+    /* Theme menu */
+    .theme-swatches { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+    .theme-swatches .swatch {
+      width: 34px; height: 34px; border-radius: 50%; padding: 0;
+      border: 2px solid rgba(255,255,255,.25); cursor: pointer;
+      transition: transform .2s ease, box-shadow .3s ease;
+    }
+    .theme-swatches .swatch:hover { transform: scale(1.08); }
+    .theme-swatches .swatch.active {
+      border-color: transparent;
+      box-shadow: 0 0 0 2px #0a0f1c, 0 0 0 4px #fff, 0 0 14px rgba(var(--accent-rgb), .7);
+    }
+    .theme-picker {
+      width: 100%; height: 40px; padding: 4px; cursor: pointer;
+      border-radius: 10px; background: #0c1528;
+      border: 1px solid rgba(var(--accent-rgb), .35);
+    }
+    #themeTint {
+      position: fixed; top: 0; right: 0; bottom: 0; left: 0; pointer-events: none; z-index: 0;
+      background: radial-gradient(ellipse at 50% 35%,
+        rgba(var(--accent-rgb), .20), rgba(var(--accent-rgb), .05) 60%, rgba(0,0,0,0) 90%);
+    }
+
+    /* ===== v9: sci-fi action bar + Actions menu ===== */
+    .tray-action-bar, #deleteActionDropdown {
+      font-family: 'Orbitron', system-ui, sans-serif;
+      background:
+        repeating-linear-gradient(0deg, rgba(var(--accent-rgb), .07) 0 1px, transparent 1px 4px),
+        rgba(7, 11, 24, .96) !important;
+      border: 1px solid rgba(var(--accent-rgb), .75) !important;
+      border-radius: 0 !important;
+      box-shadow: 0 0 22px rgba(var(--accent-rgb), .35), inset 0 0 18px rgba(var(--accent-rgb), .12) !important;
+    }
+    /* Corner brackets */
+    .tray-action-bar::before, .tray-action-bar::after,
+    #deleteActionDropdown::before, #deleteActionDropdown::after {
+      content: ''; position: absolute; width: 14px; height: 14px;
+      border: 2px solid var(--accent); pointer-events: none;
+    }
+    .tray-action-bar::before, #deleteActionDropdown::before { top: -5px; left: -5px; border-right: none; border-bottom: none; }
+    .tray-action-bar::after, #deleteActionDropdown::after { bottom: -5px; right: -5px; border-left: none; border-top: none; }
+
+    .tray-action-bar { gap: 8px; padding: 10px 14px; }
+    #traySelectedCount {
+      font-family: 'Orbitron', system-ui, sans-serif !important;
+      text-shadow: 0 0 8px rgba(0, 255, 136, .7);
+      letter-spacing: .05em;
+    }
+    /* Chamfered buttons */
+    .tray-action-bar button, #trayDeleteDdBtn {
+      font-family: 'Orbitron', system-ui, sans-serif;
+      text-transform: uppercase; letter-spacing: .06em; font-size: .7rem;
+      border-radius: 0 !important;
+      clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+      transition: background .2s ease, box-shadow .2s ease, color .2s ease;
+    }
+    .tray-action-bar button:hover, #trayDeleteDdBtn:hover {
+      background: rgba(var(--accent-rgb), .22) !important;
+      box-shadow: 0 0 12px rgba(var(--accent-rgb), .6);
+    }
+    /* Actions menu rows */
+    .del-dd-opt {
+      font-family: 'Orbitron', system-ui, sans-serif;
+      text-transform: uppercase; letter-spacing: .05em; font-size: .72rem;
+      border-radius: 0 !important;
+      border-bottom: 1px dashed rgba(var(--accent-rgb), .22) !important;
+      transition: padding-left .2s ease, background .2s ease, box-shadow .2s ease;
+    }
+    .del-dd-opt:hover {
+      padding-left: 16px;
+      box-shadow: inset 3px 0 0 var(--accent);
+    }
+    .del-dd-opt.danger:hover { box-shadow: inset 3px 0 0 #ff5c7a; }
+
+    /* ===== v10: bottom bar trimmed; zoom scales media inside the frame ===== */
+    #deleteBtn, #zoomOutBtn, #zoomInBtn, #zoomLabel { display: none !important; }
+    /* tray header sits above the tile grid so its folder dropdown is not covered */
+    .tray-header { position: relative; z-index: 60; }
+    /* People bar: face filter chips + name search */
+    .people-bar { padding: 6px 4px 4px; border-bottom: 1px solid rgba(var(--accent-rgb),0.15); }
+    .people-row { display: flex; gap: 8px; align-items: center; }
+    #peopleScanBtn { padding: 6px 12px; font-size: 0.8rem; border: 1px solid var(--accent); color: var(--accent); background: transparent; border-radius: 10px; white-space: nowrap; }
+    #traySearch { flex: 1; min-width: 0; padding: 6px 10px; font-size: 0.85rem; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.3); background: #0b1324; color: #e6f7ff; }
+    #peopleStatus { font-size: 0.72rem; color: #9cb3d1; min-height: 0; padding: 2px 2px; }
+    #peopleStrip { display: flex; gap: 10px; overflow-x: auto; padding: 4px 2px 6px; scrollbar-width: none; }
+    #peopleStrip:empty { display: none; }
+    .person-chip { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 4px; background: transparent; border: 0; color: #cfe9ff; font-size: 0.72rem; }
+    .person-chip img { width: 56px; height: 56px; border-radius: 50%; object-fit: cover; border: 2px solid rgba(var(--accent-rgb),0.35); }
+    .person-chip.active img { border-color: var(--accent); box-shadow: 0 0 12px rgba(var(--accent-rgb),0.6); }
+    .tray-search-row { padding: 6px 2px 4px; }
+    .tray-search-row input { width: 100%; box-sizing: border-box; padding: 8px 12px; font-size: 0.9rem; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.3); background: #0b1324; color: #e6f7ff; }
+    .tray-view-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .person-name { max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+    .person-count { font-size: 0.66rem; color: #9cb3d1; }
+    .person-rename { font-style: normal; font-size: 0.8rem; color: var(--accent); padding: 0 4px; }
+    .person-chip { position: relative; }
+    /* Whole-photo frames: the photo is never cropped. The chosen shape is drawn as a coloured plate behind it. */
+    .spatial-tile.shape-circle, .spatial-tile.shape-triangle, .spatial-tile.shape-hexagon, .spatial-tile.shape-diamond {
+      background: transparent !important; border: none !important; box-shadow: none !important;
+      overflow: visible !important; border-radius: 0 !important; clip-path: none !important; aspect-ratio: auto !important;
+    }
+    .spatial-tile.shape-circle::before, .spatial-tile.shape-triangle::before,
+    .spatial-tile.shape-hexagon::before, .spatial-tile.shape-diamond::before {
+      content: ''; position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: -1;
+      background: linear-gradient(135deg, var(--accent), rgba(var(--accent-rgb), 0.35));
+      box-shadow: 0 0 18px var(--accent-glow);
+    }
+    .spatial-tile.shape-circle::before { border-radius: 50%; }
+    .spatial-tile.shape-triangle::before { clip-path: polygon(50% 0%, 100% 100%, 0% 100%); }
+    .spatial-tile.shape-hexagon::before { clip-path: polygon(25% 0%, 75% 0%, 100% 50%, 75% 100%, 25% 100%, 0% 50%); }
+    .spatial-tile.shape-diamond::before { clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%); }
+    .spatial-tile.shape-circle img, .spatial-tile.shape-triangle img, .spatial-tile.shape-hexagon img, .spatial-tile.shape-diamond img,
+    .spatial-tile.shape-circle video, .spatial-tile.shape-triangle video, .spatial-tile.shape-hexagon video, .spatial-tile.shape-diamond video {
+      position: absolute; top: 12%; left: 12%; width: 76%; height: 76%;
+      object-fit: contain !important; background: #050811; border-radius: 6px;
+    }
+    [hidden] { display: none !important; }
+    .games-overlay { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 70; background: #050811; overflow-y: auto; padding: 16px; color: #e6f7ff; }
+    .games-head { display: flex; align-items: center; justify-content: space-between; font-size: 1.2rem; font-weight: 800; color: var(--accent); margin-bottom: 12px; }
+    #gamesCloseBtn { width: 44px; height: 44px; border-radius: 12px; border: 1px solid rgba(var(--accent-rgb),0.4); background: #0b1324; color: #e6f7ff; font-size: 1rem; }
+    .game-pick { display: block; width: 100%; padding: 14px; margin: 8px 0; border-radius: 12px; border: 1px solid rgba(var(--accent-rgb),0.4); background: #0b1324; color: #e6f7ff; font-size: 1rem; text-align: left; }
+    .game-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 0.9rem; }
+    .game-back, .game-reset, .ttt-mode button { padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.4); background: #0b1324; color: #e6f7ff; }
+    .ttt-mode button.on { background: rgba(var(--accent-rgb),0.25); border-color: var(--accent); }
+    .ttt-mode { display: flex; gap: 8px; justify-content: center; margin: 6px 0; }
+    .game-reset { display: block; margin: 14px auto; }
+    .game-msg { text-align: center; min-height: 1.4em; color: var(--accent); font-weight: 700; margin: 6px 0; }
+    .ttt-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: min(90vw, 360px); margin: 12px auto; }
+    .ttt-cell { aspect-ratio: 1; font-size: 2.4rem; font-weight: 800; background: #0b1324; border: 1px solid rgba(var(--accent-rgb),0.35); color: #e6f7ff; border-radius: 12px; }
+    .ttt-cell.x { color: var(--accent); }
+    .ttt-cell.o { color: #ff7ab8; }
+    .g2-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; width: min(90vw, 360px); margin: 12px auto; background: #0b1324; padding: 8px; border-radius: 14px; touch-action: none; }
+    .g2-cell { aspect-ratio: 1; border-radius: 8px; background: #14213a; display: flex; align-items: center; justify-content: center; font-weight: 800; color: #0b1324; font-size: 1.1rem; }
+    .mem-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; width: min(92vw, 380px); margin: 12px auto; }
+    .mem-card { aspect-ratio: 1; font-size: 1.6rem; border-radius: 10px; background: #14213a; border: 1px solid rgba(var(--accent-rgb),0.3); color: #e6f7ff; }
+    .mem-card.up { background: #0b1324; }
+    .mem-card.done { opacity: 0.45; }
+    /* ===== v21: sort menu ===== */
+    .sort-wrap { position: relative; flex: 0 0 auto; }
+    #traySortBtn { padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.5); background: #0b1324; color: #e6f7ff; font-size: 0.8rem; white-space: nowrap; }
+    #traySortPanel { display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 90; min-width: 190px; padding: 6px; background: #0b1324; border: 1px solid rgba(var(--accent-rgb),0.45); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.6); }
+    #traySortPanel.open { display: block; }
+    .sort-opt { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 10px 12px; margin: 2px 0; border-radius: 8px; border: 0; background: transparent; color: #e6f7ff; font-size: 0.9rem; text-align: left; }
+    .sort-opt.on { background: rgba(var(--accent-rgb),0.2); color: var(--accent); font-weight: 700; }
+    .sort-dir { font-size: 0.75rem; }
+
+    /* ===== v21: full-screen video player (no dock) ===== */
+    #soundVideoModal { display: none; position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 80; background: #000; overflow: hidden; }
+    #soundVideoModal.open { display: block; }
+    .sv-top { position: absolute; top: 0; left: 0; right: 0; z-index: 3; display: flex; gap: 6px; align-items: center; padding: 10px; background: linear-gradient(rgba(0,0,0,0.75), rgba(0,0,0,0)); transition: opacity 0.3s; }
+    #soundVideoModal.sv-ui-hidden .sv-top, #soundVideoModal.sv-ui-hidden #svSeek { opacity: 0; pointer-events: none; }
+    .sv-top button { min-width: 40px; height: 40px; padding: 0 8px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.5); background: rgba(6,14,28,0.75); color: #e6f7ff; font-size: 1rem; }
+    .sv-top button.on { background: rgba(var(--accent-rgb),0.35); }
+    .sv-top .sv-danger { color: #ff5c7a; border-color: #ff5c7a; }
+    .sv-title { flex: 1; min-width: 0; color: var(--accent); font-weight: 700; font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #svProgress { position: absolute; top: 58px; left: 0; right: 0; height: 16px; z-index: 3; transition: opacity 0.3s; }
+    #svBar { position: absolute; left: 0; top: 6px; height: 4px; width: 0; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+    #svStage { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    #soundVideoPlayer { width: 100%; height: 100%; object-fit: contain; background: #000; transform-origin: center center; }
+    #svIcon { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 3.5rem; color: #fff; opacity: 0; transition: opacity 0.25s; pointer-events: none; text-shadow: 0 0 12px rgba(0,0,0,0.8); }
+    #svHint { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: 92%; padding: 6px 12px; border-radius: 10px; background: rgba(0,0,0,0.6); color: #e6f7ff; font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity 0.3s; pointer-events: none; }
+    /* ===== v22: lock + gesture player ===== */
+    #svUnlock { display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 4; padding: 14px 22px; border-radius: 14px; border: 1px solid var(--accent); background: rgba(6,14,28,0.85); color: #e6f7ff; font-size: 1rem; font-weight: 700; }
+    #soundVideoModal.sv-locked .sv-top, #soundVideoModal.sv-locked #svSeek { display: none; }
+    #soundVideoModal.sv-locked:not(.sv-ui-hidden) #svUnlock { display: block; }
+    #svLock.on { background: rgba(var(--accent-rgb),0.35); }
+    /* ===== v23: sort at right, detailed tray layout ===== */
+    .sort-right { flex: 0 0 auto; margin-left: auto; }
+    .sort-right #traySortPanel { left: auto; right: 0; }
+    .tray-layout-btn { padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.35); background: #0b1324; color: #cfe9ff; font-size: 0.85rem; }
+    .tray-layout-btn.active { border-color: var(--accent); background: rgba(var(--accent-rgb),0.25); color: #fff; font-weight: 700; }
+    .tray-meta { display: none; }
+    .tray-layout-detail .tray-scroll-grid { grid-template-columns: 1fr; gap: 8px; }
+    .tray-layout-detail .tray-cell { height: 84px; padding-bottom: 0 !important; display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 6px; border-radius: 12px; }
+    .tray-layout-detail .tray-cell-inner { position: relative !important; top: auto; left: auto; right: auto; bottom: auto; width: 72px !important; height: 72px !important; flex: 0 0 72px; clip-path: none !important; border-radius: 8px; }
+    .tray-layout-detail .tray-cell-inner img, .tray-layout-detail .tray-cell-inner video { width: 100%; height: 100%; object-fit: cover; }
+    .tray-layout-detail .tray-meta { display: block; flex: 1; min-width: 0; padding-right: 30px; }
+    .tm-name { color: #eef6ff; font-weight: 700; font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tm-sub { color: #9cb3d1; font-size: 0.74rem; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tm-type { color: var(--accent); font-size: 0.72rem; margin-top: 3px; font-weight: 600; }
+    /* ===== v24: seek bar with times, rotation buttons ===== */
+    #svSeek { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; align-items: center; gap: 10px; padding: 18px 14px 16px; background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.8)); transition: opacity 0.3s; }
+    .sv-time { color: #e6f7ff; font-size: 0.8rem; font-weight: 600; min-width: 56px; font-variant-numeric: tabular-nums; }
+    #svLeft { text-align: left; }
+    #svRight { text-align: right; }
+    #svTrack { position: relative; flex: 1; height: 28px; cursor: pointer; touch-action: none; }
+    #svTrack::before { content: ''; position: absolute; left: 0; right: 0; top: 12px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.25); }
+    #svFill { position: absolute; left: 0; top: 12px; height: 4px; width: 0; border-radius: 2px; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+    #svKnob { position: absolute; top: 6px; left: 0; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; background: #fff; box-shadow: 0 0 6px var(--accent); }
+    #svLand.on, #svAuto.on { background: rgba(var(--accent-rgb),0.35); }
+    /* ===== v27: full-screen fit, immersive ===== */
+    .sv-fit { padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(var(--accent-rgb),0.5); background: rgba(6,14,28,0.75); color: #e6f7ff; font-size: 0.75rem; font-weight: 700; white-space: nowrap; }
+    #svFs.on { background: rgba(var(--accent-rgb),0.35); }
+    /* ===== v30: info, mind map, properties, aligned sort ===== */
+    .tray-search-row { display: flex; gap: 8px; align-items: center; }
+    .tray-search-row input { flex: 1; min-width: 0; width: auto; }
+    .tray-search-row .sort-right { flex: 0 0 auto; margin-left: 0; }
+    .info-btn { width: 36px; height: 36px; min-width: 36px; padding: 0; border-radius: 50%; border: 1px solid var(--accent); background: #0b1324; color: var(--accent); font-weight: 800; font-size: 1rem; }
+    .guide-overlay { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 75; background: #050811; overflow-y: auto; padding: 16px; color: #e6f7ff; }
+    .guide-head { display: flex; align-items: center; justify-content: space-between; font-size: 1.15rem; font-weight: 800; color: var(--accent); margin-bottom: 10px; }
+    .guide-head button, .props-head button { width: 40px; height: 40px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.4); background: #0b1324; color: #e6f7ff; }
+    .mm-root { margin: 6px auto 16px; max-width: 280px; padding: 12px 16px; text-align: center; border-radius: 16px; background: linear-gradient(135deg, var(--accent), #6d5cff); color: #021018; font-weight: 800; font-size: 1.05rem; }
+    .mm-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    @media (min-width: 640px) { .mm-grid { grid-template-columns: 1fr 1fr; } }
+    .mm-branch { border: 1px solid rgba(var(--accent-rgb),0.45); border-radius: 14px; padding: 10px 12px; background: #0b1324; }
+    .mm-title { color: var(--accent); font-weight: 800; margin-bottom: 6px; }
+    .mm-branch ul { margin: 0; padding-left: 18px; color: #cfe9ff; font-size: 0.86rem; line-height: 1.55; }
+    .props-overlay { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 90; background: rgba(0,0,0,0.65); display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .props-card { width: min(92vw, 440px); max-height: 82vh; overflow-y: auto; background: #0b1324; border: 1px solid rgba(var(--accent-rgb),0.45); border-radius: 16px; padding: 14px; color: #e6f7ff; }
+    .props-head { display: flex; align-items: center; justify-content: space-between; color: var(--accent); font-weight: 800; font-size: 1.05rem; margin-bottom: 10px; }
+    .props-row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.08); font-size: 0.88rem; }
+    .props-row span:first-child { color: #9cb3d1; flex: 0 0 auto; }
+    .props-row span:last-child { text-align: right; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <div id="gamesOverlay" class="games-overlay" hidden>
+    <div class="games-head">
+      <span id="gamesTitle">Games</span>
+      <button id="gamesCloseBtn" type="button" title="Close">✕</button>
+    </div>
+    <div id="gamesMenu" class="games-menu">
+      <button class="game-pick" data-game="ttt" type="button">✖⭕ Tic-Tac-Toe</button>
+      <button class="game-pick" data-game="2048" type="button">🔢 2048</button>
+      <button class="game-pick" data-game="memory" type="button">🃏 Memory Match</button>
+    </div>
+    <div id="gameArea"></div>
+  </div>
+
+  <!-- Double-buffered Blurred Background Layer -->
+  <div class="bg-blur-wrapper" aria-hidden="true">
+    <img id="bgBlurA" class="bg-blur-layer" alt="" style="opacity: 1;" />
+    <img id="bgBlurB" class="bg-blur-layer" alt="" style="opacity: 0;" />
+  </div>
+
+  <!-- Top Bar -->
+  <header id="topBar">
+    <div style="display:flex;align-items:center;gap:8px;">
+      <button id="menuBtn" title="Menu">☰</button>
+      <span class="brand">
+        <svg width="20" height="20" viewBox="0 0 108 108">
+          <polygon points="54,14 82,26 94,54 82,82 54,94 26,82 14,54 26,26" fill="none" stroke="var(--accent)" stroke-width="6"/>
+          <polygon points="46,40 68,54 46,68" fill="var(--accent)"/>
+        </svg>
+        AETHERIA 3D
+      </span>
+    </div>
+
+    <!-- Folder Dropdown under Top-Right Menu Title ("Folder") -->
+    <div style="display:flex;align-items:center;gap:6px;">
+      <div class="folder-dropdown-wrap" id="folderDropdownWrap">
+        <button id="folderDropdownBtn" class="folder-dropdown-btn" type="button" title="Select Folder">
+          <span>📁</span>
+          <span class="folder-label-txt" id="activeFolderTitle">Folder</span>
+          <span>▼</span>
+        </button>
+        <div id="folderDropdownPanel"></div>
+      </div>
+      <button id="minTopBtn" title="Minimize Top Bar">▲</button>
+    </div>
+  </header>
+
+  <button id="restoreTopBtn" title="Show Top Bar">▼</button>
+
+  <!-- Floating Custom Words -->
+  <div id="floatingWords" class="words-bottom font-scifi"></div>
+
+  <!-- Main Stage -->
+  <main id="stage">
+    <!-- Empty / Permission State -->
+    <div id="storageEmptyState">
+      <div style="font-size:2rem;">🗂️</div>
+      <strong style="color:var(--accent);" id="emptyTitle">Scanning Device &amp; USB Storage...</strong>
+      <p style="font-size:0.82rem;color:#b9cde8;" id="emptyDesc">Grant storage permission to load all device and USB folders automatically without a file picker.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+        <button id="grantStorageBtn" type="button">Grant Storage Access</button>
+        <button id="grantUsbBtn" type="button">🔓 Full Drive / USB</button>
+      </div>
+    </div>
+
+    <!-- 1. Video Flow (Single View) -->
+    <div id="singleFrame" class="media-frame" style="display:none;"></div>
+    <!-- 2. Interactive 3D Carousel View (1 Front + 2 Preview Background Pics) -->
+    <div id="view3D"></div>
+    <!-- 3. 3D Spatial Layout (1 Front + 2 Preview Background Pics) -->
+    <div id="spatial3DStage"></div>
+  </main>
+
+  <!-- Persistent Bottom Controls -->
+  <nav id="bottomControls" aria-label="Playback, Zoom, Share and Delete Controls">
+    <button id="prevBtn" title="Previous">⏮</button>
+    <button id="playPauseBtn" title="Play/Pause">⏸</button>
+    <button id="nextBtn" title="Next">⏭</button>
+    <button id="zoomOutBtn" title="Zoom Out">➖</button>
+    <span id="zoomLabel" class="zoom-badge">100%</span>
+    <button id="zoomInBtn" title="Zoom In">➕</button>
+    <button id="shareBtn" title="Share Media">↗</button>
+    <button id="deleteBtn" title="Delete Media" style="color:#ff5c7a;">🗑</button>
+    <button id="fsBtn" title="Fullscreen">⛶</button>
+  </nav>
+
+  <!-- ======================================================================
+       FULLSCREEN FOLDER CONTENT TRAY (Square, Triangle, Diamond Scroll View)
+       - 1 click on video: plays inline inside the tray tile
+       - 2 clicks on video: opens fullscreen video with sound
+       - 2 clicks (or View button) on image: opens image on stage in selected menu mode
+       - Selecting 1 or multiple items shows Delete icon dropdown with:
+         Copy To, Move To, Create New Folder, Delete
+       ====================================================================== -->
+  <section id="folderTrayOverlay" class="tray-shape-square">
+    <div class="tray-header">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+        <button id="trayMenuBtn" type="button" title="Menu">☰</button>
+        <div style="min-width:0;">
+          <div id="trayFolderTitle" style="font-size:0.92rem;font-weight:700;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">📁 Folder</div>
+          <div id="trayFolderSub" style="font-size:0.72rem;color:#9cb3d1;"></div>
+        </div>
+        <button id="trayInfoBtn" type="button" title="How to use" class="info-btn">i</button>
+        <div class="folder-dropdown-wrap" id="trayFolderWrap">
+          <button id="trayFolderBtn" class="folder-dropdown-btn" type="button" title="Choose folder">
+            <span>📁</span>
+            <span class="folder-label-txt" id="trayFolderLabel">Folder</span>
+            <span>▼</span>
+          </button>
+          <div id="trayFolderPanel"></div>
+        </div>
+      </div>
+      </div>
+
+      <div class="tray-search-row">
+        <input id="traySearch" type="search" placeholder="Search name or person" autocomplete="off">
+      <div class="sort-right">
+        <div class="sort-wrap" id="traySortWrap">
+          <button id="traySortBtn" type="button" title="Sort">⇅ <span id="traySortLabel">Date</span> ▼</button>
+          <div id="traySortPanel">
+            <button type="button" class="sort-opt" data-sort="name">Name <span class="sort-dir"></span></button>
+            <button type="button" class="sort-opt" data-sort="size">Size <span class="sort-dir"></span></button>
+            <button type="button" class="sort-opt" data-sort="date">Date &amp; time <span class="sort-dir"></span></button>
+            <button type="button" class="sort-opt" data-sort="type">File type <span class="sort-dir"></span></button>
+          </div>
+        </div>
+      </div>
+      <button id="traySelectToggleBtn" type="button" style="display:none;"></button>
+    </div>
+
+    <div class="people-bar" id="peopleBar">
+      <div class="people-row">
+        <button id="peopleScanBtn" type="button">👤 Scan faces</button>
+      </div>
+      <div id="peopleStatus"></div>
+      <div id="peopleStrip"></div>
+    </div>
+    <div class="tray-scroll-grid" id="trayScrollGrid"></div>
+
+    <!-- Floating Action Bar shown when 1 or multiple items are selected -->
+    <div class="tray-action-bar" id="trayActionBar">
+      <span id="traySelectedCount" style="font-size:0.82rem;font-weight:700;color:#00ff88;">1 selected</span>
+      <button id="trayPropsBtn" type="button" style="display:none;border-color:var(--accent);color:var(--accent);">ℹ Properties</button>
+      <button id="trayViewInModeBtn" type="button" style="border-color:var(--accent);color:var(--accent);">👁 View in Stage</button>
+      <button id="trayClearSelBtn" type="button">Clear</button>
+
+      <!-- Requirement 3: Delete icon dropdown with Copy To, Move To, Create New Folder, Delete -->
+      <div class="delete-dd-wrap" id="deleteDdWrap">
+        <button id="trayDeleteDdBtn" type="button" style="border-color:#ff5c7a;color:#ff5c7a;font-weight:700;">🗑 Actions ▼</button>
+        <div id="deleteActionDropdown">
+          <button class="del-dd-opt" id="actCopyToBtn" type="button">📋 Copy To Folder...</button>
+          <button class="del-dd-opt" id="actMoveToBtn" type="button">✂️ Move To Folder...</button>
+          <button class="del-dd-opt" id="actNewFolderBtn" type="button">📁 Create New Folder</button>
+          <button class="del-dd-opt danger" id="actDeleteBtn" type="button">🗑 Delete Selected</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Destination Folder Modal for Copy To / Move To -->
+  <div id="destFolderModal">
+    <div class="dest-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong id="destModalTitle" style="color:var(--accent);">Select Destination Folder</strong>
+        <button id="closeDestModalBtn" type="button">✕</button>
+      </div>
+      <div class="dest-list" id="destFolderList"></div>
+      <button id="destCreateNewBtn" type="button" style="border-color:var(--accent);color:var(--accent);">+ Create New Folder &amp; Transfer</button>
+    </div>
+  </div>
+
+  <!-- App guide: mind map -->
+  <div id="guideOverlay" class="guide-overlay" hidden>
+    <div class="guide-head"><span>How Aetheria works</span><button id="guideCloseBtn" type="button">✕</button></div>
+    <div id="guideMap"></div>
+  </div>
+
+  <!-- File properties -->
+  <div id="propsOverlay" class="props-overlay" hidden>
+    <div class="props-card">
+      <div class="props-head"><span>File properties</span><button id="propsCloseBtn" type="button">✕</button></div>
+      <div id="propsBody"></div>
+    </div>
+  </div>
+
+  <!-- Full-screen video player: stage features, no bottom dock -->
+  <div id="soundVideoModal" aria-label="Video player">
+    <div class="sv-top" id="svTop">
+      <button id="closeSoundVideoBtn" type="button" title="Close">✕</button>
+      <span id="soundVideoTitle" class="sv-title">Video</span>
+      <button id="svLoop" type="button" title="Loop">🔁</button>
+      <button id="svFs" type="button" title="Fullscreen">⛶</button>
+      <button id="svLand" type="button" title="Horizontal lock">⟷</button>
+      <button id="svAuto" type="button" title="Auto rotate">🔄</button>
+      <button id="svCast" type="button" title="Share screen to TV">📺</button>
+      <button id="svInfo" type="button" title="Properties">ℹ</button>
+      <button id="svLock" type="button" title="Lock screen">🔓</button>
+    </div>
+    <div id="svStage">
+      <video id="soundVideoPlayer" playsinline></video>
+      <div id="svIcon"></div>
+      <div id="svHint"></div>
+      <button id="svUnlock" type="button">🔒 Tap to unlock</button>
+    </div>
+    <div id="svSeek">
+      <span id="svLeft" class="sv-time">-0:00</span>
+      <div id="svTrack"><div id="svFill"></div><div id="svKnob"></div></div>
+      <span id="svRight" class="sv-time">0:00</span>
+      <button id="svFit" type="button" class="sv-fit" title="Screen size">Fill</button>
+    </div>
+  </div>
+
+  <!-- Drawer Backdrop -->
+  <div id="drawerBackdrop"></div>
+
+  <!-- 3D Glass Customization Drawer (7 Auto-Hiding Menus) -->
+  <aside id="drawer">
+    <div class="drawer-header">
+      <strong style="color:var(--accent);">Studio Controls (7 Menus)</strong>
+      <button id="closeDrawerBtn">✕</button>
+    </div>
+
+    <!-- Games -->
+    <div class="menu-accordion" data-menu="games">
+      <button class="menu-acc-header" type="button">
+        <span>Games</span>
+        <span class="chevron">▼</span>
+      </button>
+      <div class="menu-acc-body">
+        <button class="game-pick" id="openGamesBtn" type="button">🎮 Open games</button>
+      </div>
+    </div>
+
+    <!-- Tray View: tile shape moved here from the tray header -->
+    <div class="menu-accordion open" data-menu="tray">
+      <button class="menu-acc-header" type="button">
+        <span>Tray View</span>
+        <span class="chevron">▼</span>
+      </button>
+      <div class="menu-acc-body">
+        <div class="field-label">Tile Shape</div>
+        <div class="tray-view-row">
+          <button class="tray-shape-btn active" data-tshape="tray-shape-square" type="button">■ Square</button>
+          <button class="tray-shape-btn" data-tshape="tray-shape-hexagon" type="button">⬢ Hexagon</button>
+          <button class="tray-shape-btn" data-tshape="tray-shape-star" type="button">★ Star</button>
+        </div>
+        <div class="field-label">Layout</div>
+        <div class="tray-view-row">
+          <button class="tray-layout-btn active" data-tlayout="grid" type="button">▦ Grid</button>
+          <button class="tray-layout-btn" data-tlayout="detail" type="button">☰ Detailed</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Menu 1: Visual & 3D Spatial Layout -->
+    <div class="menu-accordion open" data-menu="1">
+      <button class="menu-acc-header" type="button">
+        <span>1. Visual &amp; 3D Spatial Mode</span>
+        <span class="chevron">▼</span>
+      </button>
+      <div class="menu-acc-body">
+        <div class="field-label">Display Mode</div>
+        <div class="custom-select" id="csViewMode" data-value="single">
+          <div class="custom-select-trigger"><span class="cs-label">Video Flow (Single View)</span><span>▼</span></div>
+          <div class="custom-select-list">
+            <div class="custom-select-opt selected" data-val="single"><span>Video Flow (Single View)</span><span>✓</span></div>
+            <div class="custom-select-opt" data-val="3d-view"><span>3D Carousel View (1 Front + 2 Preview)</span><span></span></div>
+            <div class="custom-select-opt" data-val="3d-spatial"><span>3D Spatial Layout (1 Front + 2 Preview)</span><span></span></div>
+          </div>
+        </div>
+
+        <div id="spatialOptions" style="display:none; margin-top:6px;">
+          <div class="field-label">3D Spatial Arrangement</div>
+          <div class="custom-select" id="csSpatialPattern" data-value="front-arc">
+            <div class="custom-select-trigger"><span class="cs-label">3D Front-Focus Arc</span><span>▼</span></div>
+            <div class="custom-select-list">
+              <div class="custom-select-opt selected" data-val="front-arc"><span>3D Front-Focus Arc</span><span>✓</span></div>
+              <div class="custom-select-opt" data-val="circle-ring"><span>3D Orbit Ring</span><span></span></div>
+              <div class="custom-select-opt" data-val="triangle-pyramid"><span>3D Triangle Pyramid</span><span></span></div>
+            </div>
+          </div>
+
+          <div class="field-label">Tile Frame Geometry</div>
+          <div class="custom-select" id="csSpatialShape" data-value="shape-card">
+            <div class="custom-select-trigger"><span class="cs-label">3D Rounded Card</span><span>▼</span></div>
+            <div class="custom-select-list">
+              <div class="custom-select-opt selected" data-val="shape-card"><span>3D Rounded Card</span><span>✓</span></div>
+              <div class="custom-select-opt" data-val="shape-circle"><span>Circle Frame</span><span></span></div>
+              <div class="custom-select-opt" data-val="shape-triangle"><span>Triangle Frame</span><span></span></div>
+              <div class="custom-select-opt" data-val="shape-hexagon"><span>Hexagon Frame</span><span></span></div>
+              <div class="custom-select-opt" data-val="shape-diamond"><span>Diamond Frame</span><span></span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Menu 2: Screen Zoom & Sizing -->
+    <div class="menu-accordion" data-menu="2">
+      <button class="menu-acc-header" type="button">
+        <span>2. Screen Zoom &amp; Fit</span>
+        <span class="chevron">▼</span>
+      </button>
+      <div class="menu-acc-body">
+        <div class="field-label"><span>Screen Zoom</span><span id="zoomMenuVal">100%</span></div>
+        <input id="zoomSlider" type="range" min="50" max="200" value="100" />
+        <div class="row-btns">
+          <button id="zoomResetBtn" type="button">Reset 100%</button>
+          <button id="fitImageBtn" type="button">Fit Image</button>
+          <button id="fitScreenBtn" type="button">Fit Screen</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Menu 3: Motion & Entrance Animations -->
+    <div class="menu-accordion" data-menu="3">
+      <button class="menu-acc-header" type="button">
+        <span>3. Motion &amp; Animations</span>
+        <span class="chevron">▼</span>
+      </button>
+      <div class="menu-acc-body">
+        <div class="field-label">Entrance Transition</div>
+        <div class="custom-select" id="csAnim" data-value="random">
+          <div class="custom-select-trigger"><span class="cs-label">Random All</span><span>▼</span></div>
+          <div class="custom-select-list">
+            <div class="custom-select-opt selected" data-val="random"><span>Random All</span><span>✓</span></div>
+            <div class="custom-select-opt" data-val="anim-fly"><span>Fly In</span><span></span></div>
+            <div class="custom-select-opt" data-val="anim-roll"><span>Roll</span><span></span></div>
+            <div class="custom-select-opt" data-val="anim-rise"><span>Rise Up</span><span></span></div>
+            <div class="custom-select-opt" data-val="anim-flip"><span>3D Flip</span><span></span></div>
+            <div class="custom-select-opt" data-val="anim-zoom"><span>Zoom Warp</span><span></span></div>
+            <div class="custom-select-opt" data-val="anim-fade"><span>Fade</span><span></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Menu 4: Background Blur & AI Enhance -->
+    <div class="menu-accordion" data-menu="4">
+      <button class="menu-acc-header" type="button">
+        <span>4. Backdrop Blur &amp; Enhance</span>
+        <span class="chevron">▼</span>
+      </button>
+      <div class="menu-acc-body">
+        <div class="field-label"><span>Background Blur</span><span id="blurVal">28px</span></div>
+        <input id="blurSlider" type="range" min="0" max="60" value="28" />
+        <div class="row-btns">
+          <button id="enhanceBtn" type="button">AI Auto-Enhance: OFF</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Menu 5: Frame & Neon Borders -->
+    <div class="menu-accordion" data-menu="5">
+      <button class="menu-acc-header" type="button">
+        <span>5. Frame &amp; Corner Style</span>
+        <span class="chevron">▼</span>
+      </button>
+      <div class="menu-acc-body">
+        <div class="field-label"><span>Corner Curve</span><span id="radiusVal">16px</span></div>
+        <input id="radiusSlider" type="range" min="0" max="60" value="16" />
+        <div class="field-label"><span>Frame Thickness</span><span id="thickVal">2px</span></div>
+        <input id="thickSlider" type="range" min="0" max="14" value="2" />
+        <div class="field-label">Border Style</div>
+        <div class="custom-select" id="csBorderStyle" data-value="solid">
+          <div class="custom-select-trigger"><span class="cs-label">Solid Glow</span><span>▼</span></div>
+          <div class="custom-select-list">
+            <div class="custom-select-opt selected" data-val="solid"><span>Solid Glow</span><span>✓</span></div>
+            <div class="custom-select-opt" data-val="dashed"><span>Dashed</span><span></span></div>
+            <div class="custom-select-opt" data-val="dotted"><span>Dotted</span><span></span></div>
+            <div class="custom-select-opt" data-val="double"><span>Double</span><span></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Menu 6: Floating Words Overlay -->
+    <div class="menu-accordion" data-menu="6">
+      <button class="menu-acc-header" type="button">
+        <span>6. Floating Words</span>
+        <span class="chevron">▼</span>
+      </button>
+      <div class="menu-acc-body">
+        <div class="field-label">Overlay Text</div>
+        <input id="wordsInput" type="text" placeholder="Enter overlay text..." />
+        <div class="field-label">Position</div>
+        <div class="custom-select" id="csWordsPos" data-value="words-bottom">
+          <div class="custom-select-trigger"><span class="cs-label">Bottom</span><span>▼</span></div>
+          <div class="custom-select-list">
+            <div class="custom-select-opt selected" data-val="words-bottom"><span>Bottom</span><span>✓</span></div>
+            <div class="custom-select-opt" data-val="words-center"><span>Center</span><span></span></div>
+            <div class="custom-select-opt" data-val="words-top"><span>Top</span><span></span></div>
+          </div>
+        </div>
+        <div class="field-label">Font Style</div>
+        <div class="custom-select" id="csWordsFont" data-value="font-scifi">
+          <div class="custom-select-trigger"><span class="cs-label">Sci-Fi</span><span>▼</span></div>
+          <div class="custom-select-list">
+            <div class="custom-select-opt selected" data-val="font-scifi"><span>Sci-Fi</span><span>✓</span></div>
+            <div class="custom-select-opt" data-val="font-elegant"><span>Elegant</span><span></span></div>
+            <div class="custom-select-opt" data-val="font-clean"><span>Clean</span><span></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Menu 7: Storage Folders & Friend Pairing Code -->
+    <div class="menu-accordion" data-menu="7">
+      <button class="menu-acc-header" type="button">
+        <span>7. Folders &amp; Friend Room Sync</span>
+        <span class="chevron">▼</span>
+      </button>
+      <div class="menu-acc-body">
+        <div class="row-btns">
+          <button id="openTrayFromDrawerBtn" type="button">🗂 Open Folder Tray</button>
+          <button id="rescanStorageBtn" type="button">↻ Rescan Storage</button>
+          <button id="allFilesUsbBtn" type="button">🔓 Full Drive / USB</button>
+          <button id="shareDrawerBtn" type="button">↗ Share Media</button>
+          <button id="deleteDrawerBtn" type="button" style="color:#ff5c7a;">🗑 Delete Media</button>
+        </div>
+
+        <div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.1);">
+          <div class="field-label"><span>Your Sync Room Code</span><span id="syncConnStatus" style="color:var(--accent);">Ready</span></div>
+          <div class="row-btns" style="margin-top:4px;">
+            <button id="pairBtn" type="button">🔑 New Code</button>
+            <button id="copyRoomCodeBtn" type="button">📋 Copy</button>
+            <button id="shareRoomCodeBtn" type="button">📤 Share Code</button>
+          </div>
+          <div id="roomInfo" style="margin-top:6px;font-size:0.84rem;font-weight:700;color:var(--accent);"></div>
+
+          <div class="field-label" style="margin-top:10px;">Join Friend's Room Code</div>
+          <div style="display:flex;gap:6px;margin-top:4px;">
+            <input id="friendCodeInput" type="text" placeholder="Enter friend's AETH-XXXX..." style="text-transform:uppercase;" />
+            <button id="joinFriendBtn" type="button" style="border-color:var(--accent);color:var(--accent);">Join</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <script>
+    window.aetheriaBootStarted = true;
+    // ===== v5: back-gesture layer stack =====
+    var layers = [], sentinel = false, skipPop = 0;
+    function pushLayer(name) {
+      if (layers.includes(name)) return;
+      layers.push(name);
+      if (!sentinel) { history.pushState({ aeth: 1 }, ''); sentinel = true; }
+    }
+    // Remove from the stack without touching history (used when another layer takes over)
+    function dropLayer(name) {
+      const i = layers.lastIndexOf(name);
+      if (i >= 0) layers.splice(i, 1);
+    }
+    // UI close: remove the layer and consume its history entry
+    function popLayer(name) {
+      const i = layers.lastIndexOf(name);
+      if (i < 0) return;
+      layers.splice(i, 1);
+      if (!layers.length && sentinel) { sentinel = false; skipPop++; history.back(); }
+    }
+    function closeFolderToStage() { pushLayer('stage'); closeFolderTray(); }
+    function closeLayerDom(name) {
+      if (name === 'drawer') $('closeDrawerBtn').click();
+      else if (name === 'tray') closeFolderTray();
+      else if (name === 'sound') $('closeSoundVideoBtn').click();
+      else if (name === 'dest') $('closeDestModalBtn').click();
+      else if (name === 'stage') openFolderTray();
+      else if (name === 'games') closeGames();
+    }
+    window.addEventListener('popstate', () => {
+      if (skipPop > 0) { skipPop--; return; }
+      const name = layers.pop();
+      sentinel = false;
+      if (name === undefined) return;
+      closeLayerDom(name);
+      if (layers.length && !sentinel) { history.pushState({ aeth: 1 }, ''); sentinel = true; }
+    });
+    // Native Android back calls this: true = a layer was closed, false = let the app exit
+    window.aetheriaBack = function () {
+      if (!layers.length) return false;
+      history.back();
+      return true;
+    };
+
+    const state = {
+      folderMeta: [],
+      customFolders: {},   // { "Custom Folder Name": [items...] }
+      items: [],
+      activeFolderId: null,
+      activeFolderName: 'Folder',
+      openTrayAfterLoad: false,
+      selectMode: false,
+      selectedIndices: new Set(),
+      transferMode: 'copy', // 'copy' or 'move'
+      myRoomCode: '',
+      index: 0,
+      playing: true,
+      timer: null,
+      autoEnhance: false,
+      fitScreen: false,
+      activeBlurBuffer: 'A',
+      zoom: 1.0
+    };
+
+    const $ = id => document.getElementById(id);
+
+    // Custom Inline Dark Selectors
+    function initCustomSelect(id, onChange) {
+      const wrap = $(id);
+      const trigger = wrap.querySelector('.custom-select-trigger');
+      const label = wrap.querySelector('.cs-label');
+      const opts = wrap.querySelectorAll('.custom-select-opt');
+
+      trigger.addEventListener('click', e => {
+        e.stopPropagation();
+        document.querySelectorAll('.custom-select').forEach(s => { if (s !== wrap) s.classList.remove('open'); });
+        wrap.classList.toggle('open');
+      });
+
+      opts.forEach(opt => {
+        opt.addEventListener('click', e => {
+          e.stopPropagation();
+          const val = opt.dataset.val;
+          wrap.dataset.value = val;
+          label.textContent = opt.querySelector('span').textContent;
+          opts.forEach(o => {
+            const sel = o === opt;
+            o.classList.toggle('selected', sel);
+            o.querySelectorAll('span')[1].textContent = sel ? '✓' : '';
+          });
+          wrap.classList.remove('open');
+          if (onChange) onChange(val);
+        });
+      });
+    }
+
+    initCustomSelect('csViewMode', () => renderStage());
+    initCustomSelect('csSpatialPattern', () => renderStage());
+    initCustomSelect('csSpatialShape', () => renderStage());
+    initCustomSelect('csAnim', () => renderStage());
+    initCustomSelect('csBorderStyle', val => {
+      document.documentElement.style.setProperty('--frame-style', val);
+    });
+    initCustomSelect('csWordsPos', val => {
+      $('floatingWords').className = `${val} ${$('csWordsFont').dataset.value}`;
+    });
+    initCustomSelect('csWordsFont', val => {
+      $('floatingWords').className = `${$('csWordsPos').dataset.value} ${val}`;
+    });
+
+    // Auto-hide and adjust the 7 menus
+    document.querySelectorAll('.menu-accordion .menu-acc-header').forEach(header => {
+      header.addEventListener('click', () => {
+        const parent = header.parentElement;
+        const wasOpen = parent.classList.contains('open');
+        document.querySelectorAll('.menu-accordion').forEach(acc => acc.classList.remove('open'));
+        if (!wasOpen) {
+          parent.classList.add('open');
+          setTimeout(() => parent.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
+        }
+      });
+    });
+
+    // Drawer Open / Close on Outside Click
+    function closeDrawer() {
+      $('drawer').classList.remove('open');
+      $('drawerBackdrop').classList.remove('open');
+      popLayer('drawer');
+    }
+
+    $('menuBtn').onclick = e => {
+      e.stopPropagation();
+      $('folderDropdownPanel').classList.remove('open');
+      $('drawer').classList.add('open');
+      pushLayer('drawer');
+      $('drawerBackdrop').classList.add('open');
+    };
+    $('closeDrawerBtn').onclick = closeDrawer;
+    $('drawerBackdrop').onclick = closeDrawer;
+
+    // Folder Dropdown under Top-Right "Folder" Button
+    $('folderDropdownBtn').onclick = e => {
+      e.stopPropagation();
+      $('folderDropdownPanel').classList.toggle('open');
+    };
+
+    document.addEventListener('click', e => {
+      if (!$('folderDropdownWrap').contains(e.target)) {
+        $('folderDropdownPanel').classList.remove('open');
+      }
+      if (!$('trayFolderWrap').contains(e.target)) $('trayFolderPanel').classList.remove('open');
+      if (!$('deleteDdWrap').contains(e.target)) {
+        $('deleteActionDropdown').classList.remove('open');
+      }
+      if (!e.target.closest('.custom-select')) {
+        document.querySelectorAll('.custom-select').forEach(s => s.classList.remove('open'));
+      }
+    });
+
+    // Screen Zoom In / Zoom Out controller
+    function setZoom(val) {
+      state.zoom = Math.min(2.0, Math.max(0.5, Math.round(val * 100) / 100));
+      const pct = Math.round(state.zoom * 100) + '%';
+      document.documentElement.style.setProperty('--stage-zoom', state.zoom);
+      $('zoomLabel').textContent = pct;
+      $('zoomMenuVal').textContent = pct;
+      $('zoomSlider').value = Math.round(state.zoom * 100);
+    }
+
+    $('zoomInBtn').onclick = () => setZoom(state.zoom + 0.15);
+    $('zoomOutBtn').onclick = () => setZoom(state.zoom - 0.15);
+    $('zoomResetBtn').onclick = () => setZoom(1.0);
+    $('zoomSlider').oninput = e => setZoom(Number(e.target.value) / 100);
+
+    // ============================================================
+    // DIRECT DEVICE & USB STORAGE SCANNER
+    // ============================================================
+    function autoScanStorage() {
+      const bridge = window.AndroidDirectStorage;
+      if (!bridge) {
+        $('storageEmptyState').style.display = 'flex';
+        $('emptyTitle').textContent = 'Direct Android Storage Bridge';
+        $('emptyDesc').textContent = 'Install the APK on Android or Android TV to automatically scan all internal and USB folders.';
+        return;
+      }
+
+      if (!bridge.hasPermission()) {
+        $('storageEmptyState').style.display = 'flex';
+        $('emptyTitle').textContent = 'Storage Access Required';
+        $('emptyDesc').textContent = 'Allow media access so Aetheria can automatically scan all device & USB folders without a file picker.';
+        bridge.requestPermission();
+        return;
+      }
+
+      $('activeFolderTitle').textContent = 'Scanning...';
+      bridge.scanStorageAsync();
+    }
+
+    window.onDirectStoragePermissionResult = function() {
+      autoScanStorage();
+    };
+
+    window.onDirectStorageScanned = function() {
+      const bridge = window.AndroidDirectStorage;
+      if (!bridge) return;
+
+      try {
+        const data = JSON.parse(bridge.getCachedFoldersJson());
+        state.folderMeta = data.folders || [];
+        const recent = (data.recent || []).map(mapStorageItem);
+
+        if (!state.folderMeta.length && !recent.length) {
+          $('activeFolderTitle').textContent = 'Folder (0)';
+          $('storageEmptyState').style.display = 'flex';
+          $('emptyTitle').textContent = 'No Storage Media Found';
+          $('emptyDesc').textContent = 'No photos or videos were found on internal or USB storage. Tap Full Drive / USB to grant external volume access.';
+          return;
+        }
+
+        $('storageEmptyState').style.display = 'none';
+        if (!state.activeFolderId) {
+          state.activeFolderName = `Folder (${state.folderMeta.length})`;
+          $('activeFolderTitle').textContent = state.activeFolderName;
+          state.items = recent;
+          state.index = 0;
+        }
+
+        renderFolderDropdown();
+        renderStage();
+      } catch (e) {
+        console.error(e);
+      }
+    };
+
+    window.onDirectFolderLoaded = function() {
+      const bridge = window.AndroidDirectStorage;
+      if (!bridge) return;
+      try {
+        const arr = JSON.parse(bridge.getCachedFolderItemsJson());
+        state.items = arr.map(mapStorageItem);
+        state.index = 0;
+        $('storageEmptyState').style.display = state.items.length ? 'none' : 'flex';
+        renderFolderDropdown();
+        renderStage();
+        if (state.openTrayAfterLoad) {
+          state.openTrayAfterLoad = false;
+          openFolderTray();
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    };
+
+    function mapStorageItem(raw) {
+      return {
+        id: raw.id,
+        name: raw.name || 'Media',
+        path: raw.path || '',
+        contentUri: raw.contentUri || raw.url || '',
+        url: raw.url || raw.contentUri || '',
+        thumb: raw.thumb || raw.url || '',
+        type: raw.isVideo ? 'video' : 'image',
+        mime: raw.mime || (raw.isVideo ? 'video/mp4' : 'image/jpeg'),
+        sizeFormatted: raw.sizeFormatted || '',
+        sizeBytes: typeof raw.sizeBytes === 'number' ? raw.sizeBytes : 0,
+        dateMs: raw.dateMs || 0,
+        folderId: raw.folderId || '',
+        folderName: raw.folderName || 'Storage'
+      };
+    }
+
+    // Requirement 1: Clicking any folder in dropdown opens the Fullscreen Folder Content Tray
+    function selectStorageFolder(folderObj, openTray = true) {
+      if (!folderObj) return;
+      state.faceFilter = null; state.trayQuery = ''; state.folderItems = null;
+      if ($('traySearch')) $('traySearch').value = '';
+      state.activeFolderId = folderObj.id;
+      state.activeFolderName = folderObj.name;
+      $('activeFolderTitle').textContent = `${folderObj.name} (${folderObj.count})`;
+      $('folderDropdownPanel').classList.remove('open');
+      $('trayFolderPanel').classList.remove('open');
+      renderFolderDropdown();
+
+      if (folderObj.isCustom) {
+        state.items = [...(state.customFolders[folderObj.name] || [])];
+        state.index = 0;
+        renderStage();
+        if (openTray) openFolderTray();
+        return;
+      }
+
+      if (window.AndroidDirectStorage) {
+        state.openTrayAfterLoad = openTray;
+        window.AndroidDirectStorage.loadFolderItemsAsync(folderObj.id);
+      }
+    }
+
+    function getAllFoldersCombined() {
+      const customList = Object.keys(state.customFolders).map(name => ({
+        id: 'custom_' + name,
+        name: name,
+        count: state.customFolders[name].length,
+        sizeFormatted: 'Custom',
+        isCustom: true
+      }));
+      return [...customList, ...state.folderMeta];
+    }
+
+    function renderFolderDropdown() {
+      const allFolders = getAllFoldersCombined();
+      const empty = `<div style="padding:10px;font-size:0.78rem;color:#9cb3d1;">No folders scanned yet.</div>`;
+      const html = allFolders.length ? allFolders.map((f, idx) => `
+        <div class="folder-dd-item ${f.id === state.activeFolderId ? 'active' : ''}" onclick="pickFolderFromDropdown(${idx})">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;">📁 ${f.name}</span>
+          <span style="font-size:0.72rem;color:#9cb3d1;flex-shrink:0;">${f.count} • ${f.sizeFormatted}</span>
+        </div>
+      `).join('') : empty;
+      $('folderDropdownPanel').innerHTML = html;
+      $('trayFolderPanel').innerHTML = html;
+      $('trayFolderLabel').textContent = state.activeFolderName || 'Folder';
+    }
+
+    window.pickFolderFromDropdown = function(idx) {
+      const allFolders = getAllFoldersCombined();
+      selectStorageFolder(allFolders[idx], true);
+    };
+
+    // ======================================================================
+    // REQUIREMENT 1, 2 & 3: FULLSCREEN FOLDER TRAY LOGIC
+    // ======================================================================
+    function openFolderTray() {
+      state.selectMode = false;
+      state.selectedIndices.clear();
+      $('traySelectToggleBtn').textContent = '☑ Select';
+      $('trayFolderTitle').textContent = `📁 ${state.activeFolderName} (${state.items.length})`;
+      updateTraySelectionBar();
+      renderTrayItems();
+      const ov = $('folderTrayOverlay');
+      ov.classList.remove('closing');
+      ov.classList.add('open');
+      pushLayer('tray');
+      const grid = $('trayScrollGrid');
+      grid.classList.remove('animate-in');
+      void grid.offsetWidth; // restart stagger
+      grid.classList.add('animate-in');
+      clearTimeout(ov._closeT);
+      setTimeout(() => grid.classList.remove('animate-in'), 1100);
+    }
+
+    function closeFolderTray() {
+      // Stop any inline playing videos inside tray
+      $('trayScrollGrid').querySelectorAll('video').forEach(v => { try { v.pause(); } catch (e) {} });
+      const ov = $('folderTrayOverlay');
+      ov.classList.add('closing');
+      ov._closeT = setTimeout(() => {
+        if (ov.classList.contains('closing')) ov.classList.remove('open', 'closing');
+      }, 240);
+      popLayer('tray');
+    }
+
+    $('trayMenuBtn').onclick = e => { e.stopPropagation(); $('menuBtn').click(); };
+    $('trayFolderBtn').onclick = e => { e.stopPropagation(); $('trayFolderPanel').classList.toggle('open'); };
+    $('openTrayFromDrawerBtn').onclick = () => {
+      closeDrawer();
+      openFolderTray();
+    };
+
+    // Tray Shape Switcher: Square, Triangle, Diamond
+    document.querySelectorAll('.tray-shape-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tray-shape-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const overlay = $('folderTrayOverlay');
+        overlay.classList.remove('tray-shape-square', 'tray-shape-hexagon', 'tray-shape-star');
+        overlay.classList.add(btn.dataset.tshape);
+      });
+    });
+
+    // Multi-Select Toggle Button
+    $('traySelectToggleBtn').onclick = () => {
+      state.selectMode = !state.selectMode;
+      if (!state.selectMode) state.selectedIndices.clear();
+      $('traySelectToggleBtn').textContent = state.selectMode ? 'Done' : '☑ Select';
+      updateTraySelectionBar();
+      renderTrayItems();
+    };
+
+    $('trayClearSelBtn').onclick = () => {
+      state.selectedIndices.clear();
+      state.selectMode = false;
+      $('traySelectToggleBtn').textContent = '☑ Select';
+      updateTraySelectionBar();
+      renderTrayItems();
+    };
+
+    // Requirement 2: View selected image from the tray on stage in the mode selected in Menu 1
+    $('trayViewInModeBtn').onclick = () => {
+      const firstIdx = Array.from(state.selectedIndices)[0];
+      if (firstIdx !== undefined) {
+        state.index = firstIdx;
+      }
+      closeFolderToStage();
+      renderStage();
+    };
+
+    function updateTraySelectionBar() {
+      const count = state.selectedIndices.size;
+      const bar = $('trayActionBar');
+      if (count > 0) {
+        bar.classList.add('visible');
+        $('traySelectedCount').textContent = `${count} selected`;
+        $('trayPropsBtn').style.display = count === 1 ? '' : 'none';
+      } else {
+        bar.classList.remove('visible');
+        $('deleteActionDropdown').classList.remove('open');
+      }
+    }
+
+    function toggleTraySelection(idx) {
+      if (state.selectedIndices.has(idx)) {
+        state.selectedIndices.delete(idx);
+      } else {
+        state.selectedIndices.add(idx);
+      }
+      if (state.selectedIndices.size === 0) {
+        state.selectMode = false;
+        $('traySelectToggleBtn').textContent = '☑ Select';
+      }
+      updateTraySelectionBar();
+      renderTrayItems();
+    }
+
+    // ===== Full-screen video player: stage features without the bottom dock =====
+    const sv = { fit: 'cover', immersive: false, orient: 'default', locked: false, scale: 1, panX: 0, panY: 0, videos: [], idx: 0, item: null, hideTimer: null, iconTimer: null, hintTimer: null, tapTimer: null };
+    function svClamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+    function svPlayer() { return $('soundVideoPlayer'); }
+    function svApply() {
+      svPlayer().style.transform = 'translate(' + sv.panX + 'px,' + sv.panY + 'px) scale(' + sv.scale + ')';
+    }
+    function svToast(text) {
+      const h = $('svHint'); h.textContent = text; h.style.opacity = '1';
+      clearTimeout(sv.hintTimer);
+      sv.hintTimer = setTimeout(() => { h.style.opacity = '0'; }, 1400);
+    }
+    function svFlash(icon) {
+      const el = $('svIcon'); el.textContent = icon; el.style.opacity = '1';
+      clearTimeout(sv.iconTimer);
+      sv.iconTimer = setTimeout(() => { el.style.opacity = '0'; }, 500);
+    }
+    function svShowUi() {
+      const m = $('soundVideoModal');
+      m.classList.remove('sv-ui-hidden');
+      clearTimeout(sv.hideTimer);
+      sv.hideTimer = setTimeout(() => { if (!svPlayer().paused) m.classList.add('sv-ui-hidden'); }, 2500);
+    }
+    function svFmt(sec) {
+      sec = Math.floor(sec || 0);
+      const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+      const z = n => (n < 10 ? '0' : '') + n;
+      return h ? h + ':' + z(m) + ':' + z(s) : m + ':' + z(s);
+    }
+    function svBarUpdate() {
+      const p = svPlayer();
+      const d = p.duration || 0, t = p.currentTime || 0;
+      const pct = d ? Math.min(100, (t / d) * 100) : 0;
+      $('svFill').style.width = pct + '%';
+      $('svKnob').style.left = pct + '%';
+      $('svLeft').textContent = '-' + svFmt(Math.max(0, d - t));
+      $('svRight').textContent = svFmt(d);
+    }
+    function svLoad(i) {
+      const list = sv.videos;
+      if (!list.length) return;
+      sv.idx = (i + list.length) % list.length;
+      const it = list[sv.idx];
+      sv.item = it;
+      sv.scale = 1; sv.panX = 0; sv.panY = 0; svApply();
+      $('soundVideoTitle').textContent = (sv.idx + 1) + '/' + list.length + ' · ' + it.name + (it.sizeFormatted ? ' (' + it.sizeFormatted + ')' : '');
+      const p = svPlayer();
+      p.src = it.url; p.muted = false; p.volume = 1.0;
+      p.play().catch(() => {});
+      svShowUi();
+    }
+    function svTogglePlay() {
+      const p = svPlayer();
+      if (p.paused) { p.play().catch(() => {}); svFlash('▶'); }
+      else { p.pause(); svFlash('⏸'); }
+      svShowUi();
+    }
+    function svResetZoom() { sv.scale = 1; sv.panX = 0; sv.panY = 0; svApply(); svToast('Zoom 100%'); }
+    function svZoomBy(d) { sv.scale = svClamp(sv.scale + d, 0.5, 4); if (sv.scale <= 1) { sv.panX = 0; sv.panY = 0; } svApply(); svToast('Zoom ' + Math.round(sv.scale * 100) + '%'); }
+
+    // Formats the built-in player (Android WebView) cannot play, such as MKV: open them in the phone's video app
+    const EXTERNAL_EXT = /\.(mkv|avi|wmv|flv|ts|m2ts|mts|vob|mpg|mpeg|rmvb)$/i;
+    function needsExternalPlayer(item) { return !!item && item.type === 'video' && EXTERNAL_EXT.test(item.name || ''); }
+    function playExternal(item) {
+      const uri = item.contentUri || item.url;
+      try {
+        if (window.AndroidDirectStorage && typeof AndroidDirectStorage.playBuiltIn === 'function') {
+          AndroidDirectStorage.playBuiltIn(uri);            // Media3 built-in player
+        } else if (window.AndroidDirectStorage && typeof AndroidDirectStorage.openVideoExternal === 'function') {
+          AndroidDirectStorage.openVideoExternal(uri, item.path, item.mime);
+        }
+      } catch (e) {}
+    }
+
+    function openVideoWithSound(item) {
+      if (needsExternalPlayer(item)) { playExternal(item); return; }
+      const all = getCurrentList();
+      sv.videos = all.filter(it => it.type === 'video');
+      let i = sv.videos.indexOf(item);
+      if (i < 0) { sv.videos = [item]; i = 0; }
+      $('soundVideoModal').classList.add('open');
+      pushLayer('sound');
+      svApplyFit();
+      svSetImmersive(true, true);
+      svOrient(sv.orient, true);
+      svLoad(i);
+      svToast('Swipe ←→ 30 s (long swipe 1 min) · Left ↕ brightness · Right ↕ volume');
+    }
+
+    $('closeSoundVideoBtn').onclick = () => {
+      const p = svPlayer();
+      p.pause(); p.removeAttribute('src'); p.load();
+      clearTimeout(sv.hideTimer); clearTimeout(sv.tapTimer);
+      sv.locked = false;
+      nativeOrient('default');
+      svSetImmersive(false, true);
+      $('soundVideoModal').classList.remove('open', 'sv-ui-hidden', 'sv-locked');
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      popLayer('sound');
+    };
+
+    $('svLoop').onclick = () => {
+      const p = svPlayer(); p.loop = !p.loop;
+      $('svLoop').classList.toggle('on', p.loop);
+      svToast(p.loop ? 'Loop on' : 'Loop off');
+      svShowUi();
+    };
+    // Full screen: native immersive mode (hides the system bars). The browser fullscreen API does not work inside the app.
+    function nativeImmersive(on) {
+      try { if (window.AndroidDirectStorage && typeof AndroidDirectStorage.setImmersive === 'function') AndroidDirectStorage.setImmersive(on); } catch (e) {}
+    }
+    function svSetImmersive(on, silent) {
+      sv.immersive = on;
+      nativeImmersive(on);
+      $('svFs').classList.toggle('on', on);
+      if (!silent) svToast(on ? 'Full screen' : 'Exit full screen');
+    }
+    $('svFs').onclick = () => svSetImmersive(!sv.immersive);
+
+    // Screen size: Fill (no black bars), Fit (whole picture) or Stretch
+    const SV_FIT = { cover: 'Fill', contain: 'Fit', fill: 'Stretch' };
+    function svApplyFit() {
+      svPlayer().style.objectFit = sv.fit;
+      $('svFit').textContent = SV_FIT[sv.fit];
+    }
+    $('svFit').onclick = () => {
+      sv.fit = sv.fit === 'cover' ? 'contain' : sv.fit === 'contain' ? 'fill' : 'cover';
+      svApplyFit();
+      svToast('Screen: ' + SV_FIT[sv.fit]);
+      svShowUi();
+    };
+    // Seek bar: drag or tap to move through the video
+    (function svSeekBar() {
+      const tr = $('svTrack');
+      let dragging = false;
+      function seekFromX(clientX) {
+        const p = svPlayer();
+        if (!p.duration) return;
+        const r = tr.getBoundingClientRect();
+        p.currentTime = svClamp((clientX - r.left) / r.width, 0, 1) * p.duration;
+        svBarUpdate();
+      }
+      tr.addEventListener('touchstart', e => { dragging = true; svShowUi(); seekFromX(e.touches[0].clientX); }, { passive: true });
+      tr.addEventListener('touchmove', e => { if (dragging) seekFromX(e.touches[0].clientX); }, { passive: true });
+      tr.addEventListener('touchend', () => { dragging = false; svShowUi(); }, { passive: true });
+      tr.addEventListener('mousedown', e => { dragging = true; seekFromX(e.clientX); });
+      window.addEventListener('mousemove', e => { if (dragging) seekFromX(e.clientX); });
+      window.addEventListener('mouseup', () => { dragging = false; });
+    })();
+    $('soundVideoPlayer').addEventListener('timeupdate', svBarUpdate);
+    $('soundVideoPlayer').addEventListener('loadedmetadata', svBarUpdate);
+    $('soundVideoPlayer').addEventListener('ended', () => { if (!svPlayer().loop) svLoad(sv.idx + 1); });
+    $('soundVideoPlayer').addEventListener('pause', svShowUi);
+    // Very large files: if the in-app player cannot stream it, open it in the phone's video app
+    $('soundVideoPlayer').addEventListener('error', () => {
+      const it = sv.item;
+      if (!it || !$('soundVideoModal').classList.contains('open')) return;
+      svToast('Opening in your video player (file too large for in-app playback)');
+      try {
+        if (window.AndroidDirectStorage && typeof AndroidDirectStorage.openVideoExternal === 'function') {
+          AndroidDirectStorage.openVideoExternal(it.contentUri || it.url, it.path, it.mime);
+        }
+      } catch (e) {}
+    });
+
+    // ===== Screen lock =====
+    function svSetLock(on) {
+      sv.locked = on;
+      $('soundVideoModal').classList.toggle('sv-locked', on);
+      $('svLock').textContent = on ? '🔒' : '🔓';
+      $('svLock').classList.toggle('on', on);
+      svShowUi();
+      svToast(on ? 'Screen locked' : 'Unlocked');
+    }
+    $('svLock').onclick = () => svSetLock(!sv.locked);
+
+    // Share screen to a TV: opens the phone's Cast / screen-mirroring page
+    $('svCast').onclick = () => {
+      try {
+        if (window.AndroidDirectStorage && typeof AndroidDirectStorage.openCastSettings === 'function') {
+          AndroidDirectStorage.openCastSettings();
+          svToast('Pick your TV to share the screen');
+          return;
+        }
+      } catch (e) {}
+      svToast('Open Cast from the notification shade to share');
+    };
+
+    // Rotation: horizontal lock or auto rotate (follows the device). Tap again to return to default.
+    function nativeOrient(mode) {
+      try { if (window.AndroidDirectStorage && typeof AndroidDirectStorage.setOrientation === 'function') AndroidDirectStorage.setOrientation(mode); } catch (e) {}
+    }
+    function svOrient(mode, silent) {
+      sv.orient = mode;
+      nativeOrient(mode);
+      $('svLand').classList.toggle('on', mode === 'landscape');
+      $('svAuto').classList.toggle('on', mode === 'auto');
+      if (!silent) svToast(mode === 'landscape' ? 'Horizontal lock' : mode === 'auto' ? 'Auto rotate on' : 'Rotation: default');
+    }
+    $('svLand').onclick = () => svOrient(sv.orient === 'landscape' ? 'default' : 'landscape');
+    $('svAuto').onclick = () => svOrient(sv.orient === 'auto' ? 'default' : 'auto');
+    $('svUnlock').onclick = () => svSetLock(false);
+
+    // Touch:
+    //   tap = play/pause (double-tap = reset zoom)
+    //   horizontal swipe = seek 30 s, long swipe (1/3 of screen width) = 1 min
+    //   vertical swipe on left half = brightness, right half = volume
+    //   when zoomed in, a drag pans instead
+    (function svTouch() {
+      const el = $('svStage');
+      let t0 = null, sx = 0, sy = 0, px0 = 0, py0 = 0, mode = null, moved = false, pinch = false;
+      let startDist = 0, startScale = 1, startBright = 1, startVol = 1, side = 'left';
+      const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      const W = () => window.innerWidth || 400;
+      const H = () => window.innerHeight || 800;
+      function seekBy(secs) {
+        const p = svPlayer();
+        if (!p.duration) return;
+        p.currentTime = svClamp(p.currentTime + secs, 0, p.duration);
+        svToast((secs > 0 ? '⏩ +' : '⏪ -') + (Math.abs(secs) >= 60 ? '1 min' : '30 s'));
+        svShowUi();
+      }
+      el.addEventListener('touchstart', e => {
+        svShowUi();
+        if (sv.locked) { t0 = null; return; }
+        if (e.touches.length === 2) {
+          pinch = true; t0 = null;
+          startDist = dist(e.touches[0], e.touches[1]); startScale = sv.scale;
+          return;
+        }
+        if (e.touches.length !== 1) return;
+        pinch = false; moved = false; mode = null;
+        t0 = Date.now();
+        sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+        px0 = sv.panX; py0 = sv.panY;
+        side = sx < W() / 2 ? 'left' : 'right';
+        startBright = state.brightness;
+        startVol = svPlayer().volume;
+      }, { passive: true });
+      el.addEventListener('touchmove', e => {
+        if (sv.locked) return;
+        if (pinch && e.touches.length === 2 && startDist) {
+          sv.scale = svClamp(startScale * dist(e.touches[0], e.touches[1]) / startDist, 0.5, 4);
+          if (sv.scale <= 1) { sv.panX = 0; sv.panY = 0; }
+          svApply(); moved = true;
+          return;
+        }
+        if (pinch || t0 === null || e.touches.length !== 1) return;
+        const x = e.touches[0].clientX, y = e.touches[0].clientY;
+        const dx = x - sx, dy = y - sy;
+        if (Math.abs(dx) > 10 || Math.abs(dy) > 10) moved = true;
+        if (!moved) return;
+        if (sv.scale > 1) { sv.panX = px0 + dx; sv.panY = py0 + dy; svApply(); mode = 'pan'; return; }
+        if (!mode) mode = Math.abs(dy) > Math.abs(dx) ? 'vert' : 'horiz';
+        if (mode === 'vert') {
+          const delta = (sy - y) / (H() * 0.6);      // swipe up = more, down = less
+          if (side === 'left') {
+            setBrightness(startBright + delta);
+          } else {
+            const v = svClamp(startVol + delta, 0, 1);
+            const p = svPlayer(); p.muted = false; p.volume = v;
+            svToast('🔊 Volume ' + Math.round(v * 100) + '%');
+          }
+        }
+      }, { passive: true });
+      el.addEventListener('touchend', e => {
+        if (e.touches.length > 0) return;          // another finger still down
+        if (pinch) { pinch = false; startDist = 0; if (sv.scale < 1) { sv.scale = 1; sv.panX = 0; sv.panY = 0; svApply(); } return; }
+        if (t0 === null) return;
+        const ch = e.changedTouches[0];
+        const dx = ch.clientX - sx;
+        const ax = Math.abs(dx);
+        t0 = null;
+        if (sv.locked) return;
+        if (!moved) {                               // tap
+          if (sv.tapTimer) { clearTimeout(sv.tapTimer); sv.tapTimer = null; svResetZoom(); return; }
+          sv.tapTimer = setTimeout(() => { sv.tapTimer = null; svTogglePlay(); }, 260);
+          return;
+        }
+        if (mode === 'horiz' && sv.scale <= 1) {
+          if (ax >= W() / 3) seekBy(dx > 0 ? 60 : -60);
+          else if (ax >= 60) seekBy(dx > 0 ? 30 : -30);
+        }
+      }, { passive: true });
+    })();
+
+    // Keyboard / TV remote (ignored while locked)
+    document.addEventListener('keydown', e => {
+      if (!$('soundVideoModal').classList.contains('open')) return;
+      if (sv.locked) return;
+      const k = e.key;
+      const p = svPlayer();
+      if (k === 'ArrowRight' || k === 'ArrowLeft') {
+        e.preventDefault();
+        if (p.duration) { p.currentTime = svClamp(p.currentTime + (k === 'ArrowRight' ? 30 : -30), 0, p.duration); svToast(k === 'ArrowRight' ? '⏩ +30 s' : '⏪ -30 s'); }
+      }
+      else if (k === ' ' || k === 'Enter' || k === 'MediaPlayPause') { e.preventDefault(); svTogglePlay(); }
+      else if (k === 'ArrowUp' || k === 'ArrowDown') {
+        e.preventDefault();
+        p.muted = false; p.volume = svClamp(p.volume + (k === 'ArrowUp' ? 0.1 : -0.1), 0, 1);
+        svToast('🔊 Volume ' + Math.round(p.volume * 100) + '%');
+      }
+      else if (k === '+' || k === '=') { e.preventDefault(); svZoomBy(0.25); }
+      else if (k === '-') { e.preventDefault(); svZoomBy(-0.25); }
+      else if (k === '0') { svResetZoom(); }
+      else { svShowUi(); }
+    });
+
+    // ===== Tray sort: name, size, date & time, file type =====
+    const sortState = { key: 'date', dir: -1 };       // dir: 1 = ascending, -1 = descending
+    const SORT_LABEL = { name: 'Name', size: 'Size', date: 'Date', type: 'Type' };
+    const SORT_DEFAULT_DIR = { name: 1, size: -1, date: -1, type: 1 };
+    try {
+      const saved = JSON.parse(localStorage.getItem('aeth-sort') || 'null');
+      if (saved && SORT_LABEL[saved.key]) { sortState.key = saved.key; sortState.dir = saved.dir > 0 ? 1 : -1; }
+    } catch (e) {}
+    function parseSizeText(t) {
+      const m = /([\d.]+)\s*(B|KB|MB|GB)/i.exec(t || '');
+      if (!m) return 0;
+      const mult = { B: 1, KB: 1024, MB: 1048576, GB: 1073741824 }[m[2].toUpperCase()];
+      return parseFloat(m[1]) * mult;
+    }
+    function itemBytes(it) { return typeof it.sizeBytes === 'number' && it.sizeBytes > 0 ? it.sizeBytes : parseSizeText(it.sizeFormatted); }
+    function itemExt(it) { const m = /\.([^.\/]+)$/.exec(it.name || ''); return m ? m[1].toLowerCase() : ''; }
+    function sortItems(list) {
+      const k = sortState.key, d = sortState.dir;
+      return list.map((it, i) => ({ it: it, i: i })).sort((a, b) => {
+        let r = 0;
+        const an = (a.it.name || '').toLowerCase(), bn = (b.it.name || '').toLowerCase();
+        if (k === 'name') r = an.localeCompare(bn);
+        else if (k === 'size') r = itemBytes(a.it) - itemBytes(b.it);
+        else if (k === 'date') r = (a.it.dateMs || 0) - (b.it.dateMs || 0);
+        else if (k === 'type') { r = itemExt(a.it).localeCompare(itemExt(b.it)); if (!r) r = an.localeCompare(bn); }
+        return (r * d) || (a.i - b.i);
+      }).map(x => x.it);
+    }
+    function renderSortUi() {
+      $('traySortLabel').textContent = SORT_LABEL[sortState.key];
+      document.querySelectorAll('.sort-opt').forEach(b => {
+        const on = b.dataset.sort === sortState.key;
+        b.classList.toggle('on', on);
+        b.querySelector('.sort-dir').textContent = on ? (sortState.dir > 0 ? '▲' : '▼') : '';
+      });
+    }
+    function setSort(key) {
+      if (sortState.key === key) sortState.dir = -sortState.dir;
+      else { sortState.key = key; sortState.dir = SORT_DEFAULT_DIR[key]; }
+      try { localStorage.setItem('aeth-sort', JSON.stringify(sortState)); } catch (e) {}
+      if (state.selectedIndices && state.selectedIndices.clear) state.selectedIndices.clear();
+      $('traySortPanel').classList.remove('open');
+      renderSortUi();
+      renderTrayItems();
+      if (typeof updateTraySelectionBar === 'function') updateTraySelectionBar();
+    }
+    // Tapping anywhere outside the sort menu closes it (touch-capture, so tile taps count too)
+    ['touchstart', 'mousedown'].forEach(ev => document.addEventListener(ev, e => {
+      if (!$('traySortWrap').contains(e.target)) $('traySortPanel').classList.remove('open');
+    }, true));
+
+    function fmtDateTime(ms) {
+      if (!ms) return '';
+      const d = new Date(ms), z = n => (n < 10 ? '0' : '') + n;
+      return z(d.getDate()) + '/' + z(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + z(d.getHours()) + ':' + z(d.getMinutes());
+    }
+
+    // Tray layout: Grid or Detailed (name, date & time, size, type)
+    document.querySelectorAll('.tray-layout-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tray-layout-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        $('folderTrayOverlay').classList.toggle('tray-layout-detail', btn.dataset.tlayout === 'detail');
+        try { localStorage.setItem('aeth-tray-layout', btn.dataset.tlayout); } catch (e) {}
+      });
+    });
+    try {
+      if (localStorage.getItem('aeth-tray-layout') === 'detail') {
+        document.querySelector('.tray-layout-btn[data-tlayout="detail"]').click();
+      }
+    } catch (e) {}
+
+    $('traySortBtn').onclick = e => { e.stopPropagation(); $('traySortPanel').classList.toggle('open'); };
+    document.querySelectorAll('.sort-opt').forEach(b => b.onclick = e => { e.stopPropagation(); setSort(b.dataset.sort); });
+    document.addEventListener('click', e => { if (!$('traySortWrap').contains(e.target)) $('traySortPanel').classList.remove('open'); });
+    renderSortUi();
+
+
+    // Silent 4-second preview loops: only videos on screen play; others pause
+    let trayPreviewObserver = null;
+    function makePreviewObserver() {
+      if (trayPreviewObserver) trayPreviewObserver.disconnect();
+      trayPreviewObserver = new IntersectionObserver(entries => {
+        entries.forEach(en => {
+          const vid = en.target;
+          const cell = vid.closest('.tray-cell');
+          if (!cell) return;
+          if (en.isIntersecting) {
+            if (!vid.getAttribute('src') && vid.dataset.src) vid.src = vid.dataset.src;
+            if (!vid.poster && !vid.dataset.posterTried) {
+              vid.dataset.posterTried = '1';
+              try {
+                if (window.AndroidDirectStorage && typeof AndroidDirectStorage.getFaceThumbDataUrl === 'function') {
+                  const frame = AndroidDirectStorage.getFaceThumbDataUrl(vid.dataset.uri || '', true);
+                  if (frame) vid.poster = frame;
+                }
+              } catch (e) {}
+            }
+            if (!cell.classList.contains('playing-inline')) {
+              vid.muted = true;
+              vid.play().catch(() => {});
+            }
+          } else {
+            vid.pause();
+            if (cell.classList.contains('playing-inline')) {
+              cell.classList.remove('playing-inline');
+              vid.muted = true;
+            }
+          }
+        });
+      }, { threshold: 0.6 });
+    }
+
+    function renderTrayItems() {
+      state.items = sortItems(state.items || []);
+      const grid = $('trayScrollGrid');
+      grid.innerHTML = '';
+      makePreviewObserver();
+      renderPeopleStrip();
+
+      if (!state.items.length) {
+        grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:40px;color:#9cb3d1;">No items in this folder.</div>`;
+        return;
+      }
+
+      state.items.forEach((item, idx) => {
+        const cell = document.createElement('div');
+        const isSel = state.selectedIndices.has(idx);
+        cell.className = 'tray-cell' + (isSel ? ' selected' : '');
+        cell.style.setProperty('--i', Math.min(idx, 14));
+
+        const inner = document.createElement('div');
+        inner.className = 'tray-cell-inner';
+
+        if (item.type === 'video') {
+          const vid = document.createElement('video');
+          vid.poster = item.thumb || '';
+          vid.preload = 'metadata';
+          vid.muted = true;
+          vid.loop = true;
+          vid.playsInline = true;
+          vid.dataset.src = item.url;
+          vid.dataset.uri = item.contentUri || item.url;
+          vid.dataset.start = '0';
+          vid.addEventListener('loadedmetadata', () => {
+            // preview starts a little into the clip, not on a black first frame
+            const d = vid.duration || 0;
+            const st = d > 6 ? Math.min(d * 0.2, d - 4) : 0;
+            vid.dataset.start = String(st);
+            try { vid.currentTime = st; } catch (e) {}
+          });
+          vid.addEventListener('timeupdate', () => {
+            if (cell.classList.contains('playing-inline')) return; // full play with sound: no loop
+            const st = parseFloat(vid.dataset.start) || 0;
+            if (vid.currentTime >= st + 4) vid.currentTime = st;
+          });
+          vid.addEventListener('ended', () => { cell.classList.remove('playing-inline'); clearResumePos(item.url); });
+          vid.addEventListener('pause', () => { if (cell.classList.contains('playing-inline')) saveResumePos(item.url, vid.currentTime); });
+          inner.appendChild(vid);
+          if (trayPreviewObserver) trayPreviewObserver.observe(vid);
+
+          const badge = document.createElement('span');
+          badge.className = 'tray-video-badge';
+          badge.innerHTML = badgeMarkup(item, false);
+          inner.appendChild(badge);
+        } else {
+          const img = document.createElement('img');
+          img.src = item.thumb || item.url;
+          img.loading = 'lazy';
+          img.alt = item.name;
+          inner.appendChild(img);
+        }
+
+        // Checkmark badge for multi-selection
+        const chk = document.createElement('div');
+        chk.className = 'tray-check-badge';
+        chk.textContent = isSel ? '✓' : '';
+        chk.onclick = e => {
+          e.stopPropagation();
+          state.selectMode = true;
+          $('traySelectToggleBtn').textContent = 'Done';
+          toggleTraySelection(idx);
+        };
+        cell.appendChild(chk);
+        cell.appendChild(inner);
+        const meta = document.createElement('div');
+        meta.className = 'tray-meta';
+        const ext = itemExt(item);
+        meta.innerHTML = '<div class="tm-name"></div><div class="tm-sub"></div><div class="tm-type"></div>';
+        meta.querySelector('.tm-name').textContent = item.name || 'Media';
+        meta.querySelector('.tm-sub').textContent = [fmtDateTime(item.dateMs), item.sizeFormatted || ''].filter(Boolean).join('  ·  ');
+        meta.querySelector('.tm-type').textContent = (ext ? ext.toUpperCase() : (item.type || 'file')) + '  ·  ' + (item.type === 'video' ? 'Video' : 'Photo');
+        cell.appendChild(meta);
+
+        // Single click vs Double click handler (Requirement 1 & 2)
+        let clickTimer = null;
+        cell.addEventListener('click', () => {
+          if (Date.now() - (state.lastHoldAt || 0) < 700) return; // ignore the click that follows a 5-second hold
+          if (state.selectMode) {
+            toggleTraySelection(idx);
+            return;
+          }
+
+          if (clickTimer) {
+            // DOUBLE CLICK detected!
+            clearTimeout(clickTimer);
+            clickTimer = null;
+            if (item.type === 'video') {
+              // Double click video -> open fullscreen with sound
+              const inlineVid = inner.querySelector('video');
+              if (inlineVid) inlineVid.pause();
+              openVideoWithSound(item);
+            } else {
+              // Double click image -> view image on stage in selected menu mode
+              state.index = idx;
+              closeFolderToStage();
+              renderStage();
+            }
+          } else {
+            clickTimer = setTimeout(() => {
+              clickTimer = null;
+              // SINGLE CLICK detected!
+              if (needsExternalPlayer(item)) {
+                playExternal(item);
+              } else if (item.type === 'video') {
+                // Single click video -> play/pause inline inside the tray tile
+                const inlineVid = inner.querySelector('video');
+                if (inlineVid) {
+                  if (!inlineVid.getAttribute('src')) inlineVid.src = item.url;
+                  const b = inner.querySelector('.tray-video-badge');
+                  if (cell.classList.contains('playing-inline')) {
+                    // playing with sound: back to the silent preview
+                    inlineVid.pause();
+                    inlineVid.muted = true;
+                    cell.classList.remove('playing-inline');
+                    if (b) b.innerHTML = badgeMarkup(item, false);
+                  } else {
+                    // tap once: play the whole clip with sound
+                    inlineVid.muted = false;
+                    cell.classList.add('playing-inline');
+                    const at = getResumePos(item.url);
+                    if (at > 2 && inlineVid.readyState >= 1) inlineVid.currentTime = at;
+                    inlineVid.play().catch(() => {});
+                    if (b) b.innerHTML = badgeMarkup(item, true);
+                  }
+                }
+              } else {
+                // Single click image -> open image on stage in mode selected per menu
+                state.index = idx;
+                closeFolderToStage();
+                renderStage();
+              }
+            }, 260);
+          }
+        });
+
+        // Press and hold for 5 seconds on a tile enables multi-select (touch or mouse)
+        let pressTimer = null;
+        const startPress = () => {
+          clearTimeout(pressTimer);
+          pressTimer = setTimeout(() => {
+            pressTimer = null;
+            state.lastHoldAt = Date.now();
+            state.selectMode = true;
+            toggleTraySelection(idx);
+          }, 5000);
+        };
+        const endPress = () => clearTimeout(pressTimer);
+        cell.addEventListener('touchstart', startPress, { passive: true });
+        cell.addEventListener('touchend', endPress, { passive: true });
+        cell.addEventListener('touchmove', endPress, { passive: true });
+        cell.addEventListener('touchcancel', endPress, { passive: true });
+        cell.addEventListener('mousedown', e => { if (e.button === 0) startPress(); });
+        cell.addEventListener('mouseup', endPress);
+        cell.addEventListener('mouseleave', endPress);
+
+        grid.appendChild(cell);
+      });
+    }
+
+    // ======================================================================
+    // REQUIREMENT 3: DELETE DROPDOWN (Copy To, Move To, Create New Folder, Delete)
+    // ======================================================================
+    $('trayDeleteDdBtn').onclick = e => {
+      e.stopPropagation();
+      $('deleteActionDropdown').classList.toggle('open');
+    };
+
+    function openDestinationPicker(mode) {
+      state.transferMode = mode; // 'copy' or 'move'
+      $('deleteActionDropdown').classList.remove('open');
+      $('destModalTitle').textContent = mode === 'copy' ? '📋 Copy Selected To...' : '✂️ Move Selected To...';
+      const allFolders = getAllFoldersCombined();
+      $('destFolderList').innerHTML = allFolders.map(f => `
+        <button type="button" style="text-align:left;width:100%;" onclick="executeTransferToFolder('${f.name.replace(/'/g, "\'")}')">
+          📁 ${f.name} (${f.count})
+        </button>
+      `).join('');
+      $('destFolderModal').classList.add('open');
+      pushLayer('dest');
+    }
+
+    $('closeDestModalBtn').onclick = () => $('destFolderModal').classList.remove('open');
+
+    window.executeTransferToFolder = function(targetFolderName) {
+      if (!state.customFolders[targetFolderName]) {
+        state.customFolders[targetFolderName] = [];
+      }
+      const chosenIndices = Array.from(state.selectedIndices).sort((a, b) => b - a);
+      const pickedItems = chosenIndices.map(i => Object.assign({}, state.items[i], { folderName: targetFolderName }));
+      state.customFolders[targetFolderName].push(...pickedItems.reverse());
+
+      if (state.transferMode === 'move') {
+        chosenIndices.forEach(i => state.items.splice(i, 1));
+        if (state.activeFolderId && state.activeFolderId.startsWith('custom_')) {
+          state.customFolders[state.activeFolderName] = [...state.items];
+        }
+      }
+
+      $('destFolderModal').classList.remove('open');
+      state.selectedIndices.clear();
+      state.selectMode = false;
+      $('traySelectToggleBtn').textContent = '☑ Select';
+      updateTraySelectionBar();
+      renderFolderDropdown();
+      renderTrayItems();
+      renderStage();
+    };
+
+    $('actCopyToBtn').onclick = () => openDestinationPicker('copy');
+    $('actMoveToBtn').onclick = () => openDestinationPicker('move');
+
+    $('actNewFolderBtn').onclick = () => {
+      $('deleteActionDropdown').classList.remove('open');
+      const name = prompt('Enter new folder name:');
+      if (!name || !name.trim()) return;
+      const cleanName = name.trim();
+      if (!state.customFolders[cleanName]) {
+        state.customFolders[cleanName] = [];
+      }
+      if (state.selectedIndices.size > 0) {
+        state.transferMode = 'copy';
+        executeTransferToFolder(cleanName);
+      } else {
+        renderFolderDropdown();
+      }
+    };
+
+    $('destCreateNewBtn').onclick = () => {
+      const name = prompt('Enter new folder name:');
+      if (!name || !name.trim()) return;
+      executeTransferToFolder(name.trim());
+    };
+
+    $('actDeleteBtn').onclick = () => {
+      $('deleteActionDropdown').classList.remove('open');
+      const chosenIndices = Array.from(state.selectedIndices).sort((a, b) => b - a);
+      if (!chosenIndices.length) return;
+      if (!confirm(`Delete ${chosenIndices.length} selected item(s)?`)) return;
+
+      chosenIndices.forEach(idx => {
+        const item = state.items[idx];
+        if (item && window.AndroidDirectStorage && !String(state.activeFolderId || '').startsWith('custom_')) {
+          window.AndroidDirectStorage.deleteMedia(item.contentUri, item.path);
+        }
+        state.items.splice(idx, 1);
+      });
+
+      if (state.activeFolderId && state.activeFolderId.startsWith('custom_')) {
+        state.customFolders[state.activeFolderName] = [...state.items];
+      }
+
+      state.selectedIndices.clear();
+      state.selectMode = false;
+      $('traySelectToggleBtn').textContent = '☑ Select';
+      $('trayFolderTitle').textContent = `📁 ${state.activeFolderName} (${state.items.length})`;
+      updateTraySelectionBar();
+      renderFolderDropdown();
+      renderTrayItems();
+      renderStage();
+    };
+
+    // Native Share & Native Delete on Stage
+    function shareActiveItem() {
+      const list = getCurrentList();
+      const item = list[state.index];
+      if (!item || !window.AndroidDirectStorage) return;
+      window.AndroidDirectStorage.shareMedia(item.contentUri, item.path, item.mime);
+    }
+
+    function deleteActiveItem() {
+      const list = getCurrentList();
+      const item = list[state.index];
+      if (!item || !window.AndroidDirectStorage) return;
+      if (confirm(`Delete "${item.name}" from device storage?`)) {
+        const ok = window.AndroidDirectStorage.deleteMedia(item.contentUri, item.path);
+        if (ok) {
+          state.items.splice(state.index, 1);
+          if (state.index >= state.items.length) state.index = Math.max(0, state.items.length - 1);
+          renderStage();
+          autoScanStorage();
+        }
+      }
+    }
+
+    function updateBlurredBackdrop(src) {
+      if (!src) return;
+      const nextId = state.activeBlurBuffer === 'A' ? 'B' : 'A';
+      const nextEl = $('bgBlur' + nextId);
+      const currEl = $('bgBlur' + state.activeBlurBuffer);
+      nextEl.src = src;
+      nextEl.onload = () => {
+        nextEl.style.opacity = '1';
+        currEl.style.opacity = '0';
+        state.activeBlurBuffer = nextId;
+      };
+    }
+
+    function getCurrentList() {
+      return state.items || [];
+    }
+
+    function pickAnimationClass() {
+      const val = $('csAnim').dataset.value;
+      if (val !== 'random') return val;
+      const pool = ['anim-fly', 'anim-roll', 'anim-rise', 'anim-flip', 'anim-zoom', 'anim-fade'];
+      return pool[Math.floor(Math.random() * pool.length)];
+    }
+
+    // 1 Front item + 2 Background preview items
+    function getThreePreviewIndices(count) {
+      if (count === 1) return [{ idx: 0, slot: 0 }];
+      if (count === 2) {
+        const nextIdx = (state.index + 1) % 2;
+        return [
+          { idx: nextIdx, slot: 1 },
+          { idx: state.index, slot: 0 }
+        ];
+      }
+      const prevIdx = (state.index - 1 + count) % count;
+      const nextIdx = (state.index + 1) % count;
+      return [
+        { idx: prevIdx, slot: -1 },
+        { idx: nextIdx, slot: 1 },
+        { idx: state.index, slot: 0 }
+      ];
+    }
+
+    function renderStage() {
+      const list = getCurrentList();
+      const mode = $('csViewMode').dataset.value;
+      const singleFrame = $('singleFrame');
+      const view3D = $('view3D');
+      const spatial3D = $('spatial3DStage');
+
+      $('spatialOptions').style.display = mode === '3d-spatial' ? 'block' : 'none';
+
+      singleFrame.style.display = 'none';
+      view3D.classList.remove('active');
+      spatial3D.classList.remove('active');
+
+      if (!list.length) return;
+      if (state.index >= list.length) state.index = 0;
+      const activeItem = list[state.index];
+      if (activeItem.type === 'image') updateBlurredBackdrop(activeItem.url);
+
+      // 1. Video Flow (Single View)
+      if (mode === 'single') {
+        singleFrame.style.display = 'flex';
+        singleFrame.classList.toggle('fit-screen', state.fitScreen);
+        singleFrame.innerHTML = `
+          <div class="media-meta-badge">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📁 ${activeItem.folderName} • ${activeItem.name}</span>
+            <span style="color:var(--accent);flex-shrink:0;">${activeItem.sizeFormatted} (${state.index + 1}/${list.length})</span>
+          </div>
+        `;
+        const el = document.createElement(activeItem.type === 'video' ? 'video' : 'img');
+        el.src = activeItem.url;
+        el.className = pickAnimationClass() + (state.autoEnhance ? ' auto-enhance' : '');
+        if (activeItem.type === 'video') {
+          el.autoplay = state.playing;
+          el.loop = true;
+          el.muted = false;
+          el.playsInline = true;
+          el.controls = true;
+        }
+        singleFrame.appendChild(el);
+        return;
+      }
+
+      const trio = getThreePreviewIndices(list.length);
+
+      // 2. Interactive 3D Carousel View (1 Front + 2 Background Previews)
+      if (mode === '3d-view') {
+        view3D.classList.add('active');
+        view3D.innerHTML = '';
+
+        trio.forEach(({ idx, slot }) => {
+          const item = list[idx];
+          const isFront = slot === 0;
+          const card = document.createElement('div');
+          card.className = 'carousel-card' + (state.fitScreen ? ' fit-screen' : '');
+
+          const tx = slot * 195;
+          const tz = isFront ? 40 : -180;
+          const ry = slot * -26;
+          const sc = isFront ? 1 : 0.84;
+
+          card.style.transform = `translate3d(${tx}px, 0, ${tz}px) rotateY(${ry}deg) scale(${sc})`;
+          card.style.opacity = isFront ? '1' : '0.68';
+          card.style.zIndex = isFront ? '20' : '10';
+
+          const media = document.createElement(item.type === 'video' && isFront ? 'video' : 'img');
+          media.src = isFront ? item.url : (item.thumb || item.url);
+          if (state.autoEnhance) media.classList.add('auto-enhance');
+          if (item.type === 'video' && isFront) {
+            media.muted = false;
+            media.autoplay = state.playing;
+            media.loop = true;
+            media.playsInline = true;
+          }
+
+          card.onclick = () => {
+            if (!isFront) {
+              state.index = idx;
+              renderStage();
+            } else if (item.type === 'video') {
+              media.paused ? media.play() : media.pause();
+            }
+          };
+
+          card.appendChild(media);
+          view3D.appendChild(card);
+        });
+        return;
+      }
+
+      // 3. 3D Spatial Layout (1 Front + 2 Background Previews)
+      if (mode === '3d-spatial') {
+        spatial3D.classList.add('active');
+        spatial3D.innerHTML = '';
+        const pattern = $('csSpatialPattern').dataset.value;
+        const shapeClass = $('csSpatialShape').dataset.value;
+
+        const vw = window.innerWidth;
+        const baseW = Math.round(Math.min(vw * 0.56, 460));
+        const baseH = shapeClass === 'shape-card' ? Math.round(baseW * 0.72) : baseW;
+
+        trio.forEach(({ idx, slot }) => {
+          const item = list[idx];
+          const isFront = slot === 0;
+          const tile = document.createElement('div');
+          tile.className = `spatial-tile ${shapeClass}` + (isFront ? ' is-front' : '');
+
+          const w = isFront ? baseW : Math.round(baseW * 0.72);
+          const h = isFront ? baseH : Math.round(baseH * 0.72);
+          tile.style.width = w + 'px';
+          tile.style.height = h + 'px';
+
+          let tx = 0, ty = 0, tz = 0, ry = 0;
+
+          if (pattern === 'circle-ring') {
+            tx = slot * Math.min(vw * 0.32, 220);
+            tz = isFront ? 50 : -170;
+            ty = isFront ? 0 : -24;
+            ry = slot * -28;
+          } else if (pattern === 'triangle-pyramid') {
+            tx = slot * Math.min(vw * 0.30, 200);
+            tz = isFront ? 60 : -160;
+            ty = isFront ? 18 : -46;
+            ry = slot * -20;
+          } else {
+            tx = slot * Math.min(vw * 0.33, 230);
+            tz = isFront ? 50 : -175;
+            ty = isFront ? 0 : 12;
+            ry = slot * -22;
+          }
+
+          tile.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, ${tz.toFixed(1)}px) rotateY(${ry.toFixed(1)}deg)`;
+          tile.style.opacity = isFront ? '1' : '0.72';
+          tile.style.zIndex = isFront ? '20' : '10';
+
+          const media = document.createElement(item.type === 'video' && isFront ? 'video' : 'img');
+          media.src = isFront ? item.url : (item.thumb || item.url);
+          if (state.autoEnhance) media.classList.add('auto-enhance');
+          if (item.type === 'video' && isFront) {
+            media.muted = false;
+            media.loop = true;
+            media.playsInline = true;
+            if (state.playing) media.autoplay = true;
+          }
+
+          tile.onclick = () => {
+            if (!isFront) {
+              state.index = idx;
+              renderStage();
+            } else if (item.type === 'video') {
+              media.paused ? media.play() : media.pause();
+            }
+          };
+
+          tile.ondblclick = () => {
+            state.index = idx;
+            $('csViewMode').dataset.value = 'single';
+            renderStage();
+          };
+
+          tile.appendChild(media);
+          spatial3D.appendChild(tile);
+        });
+      }
+    }
+
+    function nextSlide() {
+      const list = getCurrentList();
+      if (!list.length) return;
+      state.index = (state.index + 1) % list.length;
+      renderStage();
+    }
+
+    function prevSlide() {
+      const list = getCurrentList();
+      if (!list.length) return;
+      state.index = (state.index - 1 + list.length) % list.length;
+      renderStage();
+    }
+
+    function resetAutoplay() {
+      clearInterval(state.timer);
+      if (state.playing) {
+        state.timer = setInterval(() => nextSlide(), 4500);
+      }
+    }
+
+    $('grantStorageBtn').onclick = () => {
+      if (window.AndroidDirectStorage) window.AndroidDirectStorage.requestPermission();
+    };
+    $('grantUsbBtn').onclick = () => {
+      if (window.AndroidDirectStorage) window.AndroidDirectStorage.requestAllFilesAccess();
+    };
+    $('allFilesUsbBtn').onclick = () => {
+      if (window.AndroidDirectStorage) window.AndroidDirectStorage.requestAllFilesAccess();
+    };
+    $('rescanStorageBtn').onclick = () => {
+      closeDrawer();
+      autoScanStorage();
+    };
+
+    $('shareBtn').onclick = shareActiveItem;
+    $('deleteBtn').onclick = deleteActiveItem;
+    $('shareDrawerBtn').onclick = shareActiveItem;
+    $('deleteDrawerBtn').onclick = deleteActiveItem;
+
+    $('prevBtn').onclick = () => { prevSlide(); resetAutoplay(); };
+    $('nextBtn').onclick = () => { nextSlide(); resetAutoplay(); };
+    $('playPauseBtn').onclick = () => {
+      state.playing = !state.playing;
+      $('playPauseBtn').textContent = state.playing ? '⏸' : '▶';
+      resetAutoplay();
+    };
+
+    $('fsBtn').onclick = () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+        $('stage').classList.add('fullscreen-mode');
+      } else {
+        document.exitFullscreen().catch(() => {});
+        $('stage').classList.remove('fullscreen-mode');
+      }
+    };
+
+    $('minTopBtn').onclick = () => {
+      $('topBar').classList.add('minimized');
+      $('restoreTopBtn').style.display = 'block';
+    };
+    $('restoreTopBtn').onclick = () => {
+      $('topBar').classList.remove('minimized');
+      $('restoreTopBtn').style.display = 'none';
+    };
+
+    $('blurSlider').oninput = e => {
+      document.documentElement.style.setProperty('--bg-blur', e.target.value + 'px');
+      $('blurVal').textContent = e.target.value + 'px';
+    };
+    $('radiusSlider').oninput = e => {
+      document.documentElement.style.setProperty('--frame-radius', e.target.value + 'px');
+      $('radiusVal').textContent = e.target.value + 'px';
+    };
+    $('thickSlider').oninput = e => {
+      document.documentElement.style.setProperty('--frame-thickness', e.target.value + 'px');
+      $('thickVal').textContent = e.target.value + 'px';
+    };
+
+    $('fitImageBtn').onclick = () => { state.fitScreen = false; renderStage(); };
+    $('fitScreenBtn').onclick = () => { state.fitScreen = true; renderStage(); };
+    $('enhanceBtn').onclick = () => {
+      state.autoEnhance = !state.autoEnhance;
+      $('enhanceBtn').textContent = 'AI Auto-Enhance: ' + (state.autoEnhance ? 'ON' : 'OFF');
+      renderStage();
+    };
+
+    $('wordsInput').oninput = e => { $('floatingWords').textContent = e.target.value; };
+
+    // Room Code Host & Friend Join
+    function generateRoomCode() {
+      state.myRoomCode = 'AETH-' + Math.random().toString(36).substring(2, 6).toUpperCase();
+      $('roomInfo').textContent = 'Room Code: ' + state.myRoomCode;
+      $('syncConnStatus').textContent = 'Hosting';
+    }
+
+    $('pairBtn').onclick = generateRoomCode;
+
+    $('copyRoomCodeBtn').onclick = () => {
+      if (!state.myRoomCode) generateRoomCode();
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(state.myRoomCode).catch(() => {});
+      }
+      $('syncConnStatus').textContent = 'Copied!';
+      setTimeout(() => { $('syncConnStatus').textContent = 'Hosting'; }, 1800);
+    };
+
+    $('shareRoomCodeBtn').onclick = () => {
+      if (!state.myRoomCode) generateRoomCode();
+      const msg = `Join my Aetheria 3D TV Gallery room with code: ${state.myRoomCode}`;
+      if (navigator.share) {
+        navigator.share({ title: 'Aetheria 3D Sync Code', text: msg }).catch(() => {});
+      } else {
+        window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+      }
+    };
+
+    $('joinFriendBtn').onclick = () => {
+      const code = $('friendCodeInput').value.trim().toUpperCase();
+      if (!code) {
+        $('friendCodeInput').focus();
+        return;
+      }
+      $('roomInfo').textContent = 'Connected to: ' + code;
+      $('syncConnStatus').textContent = 'Paired ✓';
+    };
+
+    // Touch swipe & pinch-to-zoom support
+    let touchStartX = 0;
+    let initialPinchDist = 0;
+    let initialZoom = 1;
+
+    $('stage').addEventListener('touchstart', e => {
+      if (e.touches.length === 2) {
+        initialPinchDist = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY
+        );
+        initialZoom = state.zoom;
+      } else {
+        touchStartX = e.changedTouches[0].screenX;
+      }
+    }, { passive: true });
+
+    $('stage').addEventListener('touchmove', e => {
+      if (e.touches.length === 2 && initialPinchDist > 0) {
+        const dist = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY
+        );
+        setZoom(initialZoom * (dist / initialPinchDist));
+      }
+    }, { passive: true });
+
+    $('stage').addEventListener('touchend', e => {
+      if (e.touches.length === 0 && initialPinchDist === 0) {
+        const dx = e.changedTouches[0].screenX - touchStartX;
+        if (Math.abs(dx) > 45) {
+          dx < 0 ? nextSlide() : prevSlide();
+          resetAutoplay();
+        }
+      }
+      if (e.touches.length < 2) initialPinchDist = 0;
+    }, { passive: true });
+
+    window.addEventListener('resize', () => {
+      if ($('csViewMode').dataset.value === '3d-spatial') renderStage();
+    });
+
+    generateRoomCode();
+    autoScanStorage();
+    resetAutoplay();
+
+    // ===== v5 wiring =====
+    $('closeDestModalBtn').onclick = () => { $('destFolderModal').classList.remove('open'); popLayer('dest'); };
+    const _execTransferV4 = window.executeTransferToFolder;
+    window.executeTransferToFolder = function (name) { _execTransferV4(name); popLayer('dest'); };
+    $('closeDrawerBtn').onclick = closeDrawer;
+    $('drawerBackdrop').onclick = closeDrawer;
+    $('openTrayFromDrawerBtn').onclick = () => {
+      $('drawer').classList.remove('open');
+      $('drawerBackdrop').classList.remove('open');
+      dropLayer('drawer');
+      openFolderTray();
+    };
+
+    // Animation speed slider in Menu 3
+    (function addSpeedControl() {
+      const body = $('csAnim').closest('.menu-acc-body');
+      body.insertAdjacentHTML('beforeend',
+        '<div class="field-label" style="margin-top:10px;"><span>Animation Speed</span><span id="animSpeedVal">100%</span></div>' +
+        '<input id="animSpeedSlider" type="range" min="25" max="200" step="5" value="100" />');
+      $('animSpeedSlider').oninput = e => {
+        const v = Number(e.target.value);
+        document.documentElement.style.setProperty('--spd', (v / 100).toFixed(2));
+        $('animSpeedVal').textContent = v + '%';
+      };
+    })();
+
+    // Single view: videos get a tap-to-pause surface so swipes reach the stage
+    const _renderStageV4 = renderStage;
+    renderStage = function () {
+      _renderStageV4();
+      const frame = $('singleFrame');
+      const v = frame.querySelector('video');
+      if (frame.style.display !== 'none' && v) {
+        v.controls = false;
+        const shield = document.createElement('div');
+        shield.className = 'swipe-shield';
+        shield.onclick = () => { v.paused ? v.play().catch(() => {}) : v.pause(); };
+        frame.appendChild(shield);
+      }
+    };
+
+    // ===== v6: let videos finish before auto-advance =====
+    const _renderStageV5 = renderStage;
+    renderStage = function () {
+      _renderStageV5();
+      // Videos play through once, then the slideshow moves on (failed videos are skipped)
+      $('stage').querySelectorAll('video').forEach(v => {
+        v.loop = false;
+        v.onended = () => { if (state.playing) { nextSlide(); resetAutoplay(); } };
+        v.onerror = () => { if (state.playing) { nextSlide(); resetAutoplay(); } };
+      });
+    };
+
+    // Timer skips the tick while a video is on stage; the video's end event advances instead
+    resetAutoplay = function () {
+      clearInterval(state.timer);
+      if (!state.playing) return;
+      state.timer = setInterval(() => {
+        const item = getCurrentList()[state.index];
+        if (item && item.type === 'video') return;
+        nextSlide();
+      }, 4500);
+    };
+    resetAutoplay();
+
+    // ===== v7: video gestures + delete =====
+    function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
+    function currentVideoEl() { return $('singleFrame').querySelector('video'); }
+
+    const veil = document.createElement('div');
+    veil.id = 'brightnessVeil';
+    const hud = document.createElement('div');
+    hud.id = 'gestureHud';
+    hud.innerHTML = '<div id="gestureHudText"></div><div class="bar" id="gestureHudBar"><div class="fill" id="gestureHudFill"></div></div>';
+    document.body.appendChild(veil);
+    document.body.appendChild(hud);
+
+    state.volume = 1;
+    state.brightness = 1;
+
+    let hudTimerV7 = null;
+    function showHud(text, frac) {
+      $('gestureHudText').textContent = text;
+      const bar = $('gestureHudBar');
+      if (frac === null) {
+        bar.style.display = 'none';
+      } else {
+        bar.style.display = 'block';
+        $('gestureHudFill').style.width = Math.round(frac * 100) + '%';
+      }
+      hud.classList.add('show');
+      clearTimeout(hudTimerV7);
+      hudTimerV7 = setTimeout(() => hud.classList.remove('show'), 800);
+    }
+
+    function setVolume(p) {
+      state.volume = clamp(p, 0, 1);
+      const v = currentVideoEl();
+      if (v) { v.muted = false; v.volume = state.volume; }
+      showHud('🔊 Volume ' + Math.round(state.volume * 100) + '%', state.volume);
+    }
+
+    function setBrightness(p) {
+      state.brightness = clamp(p, 0.15, 1);
+      const b = window.AndroidDirectStorage;
+      if (b && typeof b.setBrightness === 'function') {
+        // native window brightness is used, so the page must not also darken itself
+        try { b.setBrightness(state.brightness); state.brightnessOverride = true; } catch (e) {}
+        veil.style.opacity = '0';
+      } else {
+        veil.style.opacity = String(1 - state.brightness);
+      }
+      showHud('☀ Brightness ' + Math.round(state.brightness * 100) + '%', state.brightness);
+    }
+
+    // Tap: single = play/pause; double tap = ±10s; each further quick tap on the same side = another ±10s
+    const tap = { lastTime: 0, lastSide: 0, acc: 0, seeking: false, timer: null };
+    function onShieldClick(e) {
+      const v = currentVideoEl();
+      if (!v) return;
+      const now = Date.now();
+      const side = e.clientX < window.innerWidth / 2 ? -1 : 1;
+      if (tap.lastSide === side && now - tap.lastTime < 350) {
+        clearTimeout(tap.timer); tap.timer = null;
+        if (!tap.seeking) { tap.seeking = true; tap.acc = 0; }
+        tap.acc += side * 10;
+        const was = !v.paused;
+        v.currentTime = clamp(v.currentTime + side * 10, 0, v.duration || Infinity);
+        if (was && v.paused) v.play().catch(() => {});
+        showHud((tap.acc > 0 ? '⏩ +' : '⏪ ') + Math.abs(tap.acc) + 's', null);
+        tap.lastTime = now;
+        return;
+      }
+      tap.seeking = false;
+      tap.lastTime = now;
+      tap.lastSide = side;
+      clearTimeout(tap.timer);
+      tap.timer = setTimeout(() => {
+        tap.timer = null;
+        if (v.paused) v.play().catch(() => {}); else v.pause();
+      }, 350);
+    }
+
+    // Vertical drag: left half = volume, right half = brightness (horizontal drags still change items)
+    const drag = { x0: 0, y0: 0, mode: null, start: 0, kind: '' };
+    function attachShieldGestures(sh) {
+      sh.onclick = onShieldClick;
+      sh.addEventListener('touchstart', e => {
+        const t = e.touches[0];
+        drag.x0 = t.clientX; drag.y0 = t.clientY; drag.mode = null;
+        const left = drag.x0 < window.innerWidth / 2;
+        drag.kind = left ? 'vol' : 'bri';
+        if (!left && !state.brightnessOverride && window.AndroidDirectStorage && AndroidDirectStorage.getSystemBrightness) {
+          // start a brightness swipe from the current system level
+          try { state.brightness = clamp(Number(AndroidDirectStorage.getSystemBrightness()) || state.brightness, 0.15, 1); } catch (e) {}
+        }
+        drag.start = left ? state.volume : state.brightness;
+      }, { passive: true });
+      sh.addEventListener('touchmove', e => {
+        if (e.touches.length !== 1) return;
+        const t = e.touches[0];
+        const dx = t.clientX - drag.x0, dy = t.clientY - drag.y0;
+        if (!drag.mode) {
+          if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) drag.mode = 'v';
+          else if (Math.abs(dx) > 12) drag.mode = 'h';
+        }
+        if (drag.mode !== 'v') return;
+        const frac = -dy / (window.innerHeight * 0.6); // a 60%-of-screen swipe spans the full range
+        if (drag.kind === 'vol') setVolume(drag.start + frac);
+        else setBrightness(drag.start + frac);
+      }, { passive: true });
+    }
+
+    const _renderStageV6 = renderStage;
+    renderStage = function () {
+      _renderStageV6();
+      const sh = $('singleFrame').querySelector('.swipe-shield');
+      const v = currentVideoEl();
+      if (sh && v) {
+        v.volume = state.volume;
+        v.muted = false;
+        attachShieldGestures(sh);
+      }
+    };
+    // Start by following the system brightness (no override)
+    (function initBrightnessFromSystem() {
+      const b = window.AndroidDirectStorage;
+      if (b && typeof b.resetBrightness === 'function') {
+        try { b.resetBrightness(); } catch (e) {}
+        try { state.brightness = clamp(Number(b.getSystemBrightness()) || 0.6, 0.15, 1); } catch (e) {}
+        state.brightnessOverride = false;
+        veil.style.opacity = '0';
+      } else {
+        // no native brightness control available: leave the screen alone
+        veil.style.opacity = '0';
+      }
+    })();
+
+    // ----- Delete: no per-file confirmation -----
+    // Uses one batch call when the Android bridge provides deleteMediaBatch (one system prompt
+    // for all files); otherwise falls back to per-file deleteMedia.
+    function deleteMediaBatch(items) {
+      const b = window.AndroidDirectStorage;
+      if (!b) return items.map(() => false);
+      const payload = JSON.stringify(items.map(i => ({ uri: i.contentUri, path: i.path })));
+      if (typeof b.deleteMediaBatch === 'function') {
+        try {
+          let r = b.deleteMediaBatch(payload);
+          if (typeof r === 'string') r = JSON.parse(r);
+          if (Array.isArray(r)) return r.map(x => x !== false);
+          return items.map(() => r !== false);
+        } catch (e) { /* fall back to per-item */ }
+      }
+      return items.map(i => { try { return b.deleteMedia(i.contentUri, i.path) !== false; } catch (e) { return false; } });
+    }
+
+    $('actDeleteBtn').onclick = () => {
+      $('deleteActionDropdown').classList.remove('open');
+      const idxs = Array.from(state.selectedIndices).sort((a, b) => b - a);
+      if (!idxs.length) return;
+      const picked = idxs.map(i => state.items[i]).filter(Boolean);
+      const isCustom = !!(state.activeFolderId && state.activeFolderId.startsWith('custom_'));
+      const results = isCustom ? picked.map(() => true) : deleteMediaBatch(picked);
+      const gone = new Set(picked.filter((_, k) => results[k]));
+      state.items = state.items.filter(it => !gone.has(it));
+      if (state.folderItems) state.folderItems = state.folderItems.filter(it => !gone.has(it));
+      if (isCustom) state.customFolders[state.activeFolderName] = [...state.items];
+      state.selectedIndices.clear();
+      state.selectMode = false;
+      if (state.index >= state.items.length) state.index = Math.max(0, state.items.length - 1);
+      $('traySelectToggleBtn').textContent = '☑ Select';
+      $('trayFolderTitle').textContent = `📁 ${state.activeFolderName} (${state.items.length})`;
+      updateTraySelectionBar();
+      renderFolderDropdown();
+      renderTrayItems();
+      renderStage();
+    };
+
+    function deleteActiveItemNow() {
+      const item = getCurrentList()[state.index];
+      if (!item) return;
+      const isCustom = !!(state.activeFolderId && state.activeFolderId.startsWith('custom_'));
+      if (!isCustom) {
+        if (!window.AndroidDirectStorage) return;
+        if (!deleteMediaBatch([item])[0]) return;
+      }
+      state.items = state.items.filter(it => it !== item);
+      if (state.folderItems) state.folderItems = state.folderItems.filter(it => it !== item);
+      if (isCustom) state.customFolders[state.activeFolderName] = [...state.items];
+      if (state.index >= state.items.length) state.index = Math.max(0, state.items.length - 1);
+      renderFolderDropdown();
+      renderStage();
+      if (!isCustom) autoScanStorage();
+    }
+    $('deleteBtn').onclick = deleteActiveItemNow;
+    $('deleteDrawerBtn').onclick = deleteActiveItemNow;
+
+    // ===== v8 =====
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+    // Video tile label: play icon + file name running across (two copies for a seamless loop)
+    function badgeMarkup(item, playing) {
+      const run = `<span class="tv-run">${esc(item.name || 'Video')}&nbsp;&nbsp;•&nbsp;&nbsp;</span>`;
+      return `<span class="tv-ico">${playing ? '⏸' : '▶'}</span><span class="tv-mq"><span class="tv-track">${run}${run}</span></span>`;
+    }
+
+    // Stage videos never autoplay; the user taps to start them
+    const _renderStageV7 = renderStage;
+    renderStage = function () {
+      _renderStageV7();
+      $('stage').querySelectorAll('video').forEach(v => {
+        v.removeAttribute('autoplay');
+        v.autoplay = false;
+        v.muted = false;
+        if (!v.paused) v.pause();
+      });
+    };
+
+    // ----- Colour themes (tweened so the whole view changes evenly) -----
+    const THEMES = [
+      { name: 'Cyan', hex: '#00f0ff' }, { name: 'Magenta', hex: '#ff2bd6' },
+      { name: 'Gold', hex: '#ffc83d' }, { name: 'Emerald', hex: '#2bff88' },
+      { name: 'Violet', hex: '#9d6bff' }, { name: 'Coral', hex: '#ff6b6b' },
+      { name: 'Ice', hex: '#8fd3ff' }, { name: 'Lime', hex: '#c6ff3d' }
+    ];
+    let themeNow = [0, 240, 255];
+    let themeRaf = null;
+
+    function rgbOf(hex) {
+      const h = hex.replace('#', '');
+      return [0, 2, 4].map(i => parseInt(h.substr(i, 2), 16));
+    }
+    function setThemeRgb(c) {
+      themeNow = c;
+      const st = document.documentElement.style;
+      st.setProperty('--accent-rgb', c.join(', '));
+      st.setProperty('--accent', 'rgb(' + c.join(', ') + ')');
+      const base = [6, 9, 19];
+      st.setProperty('--bg-base', 'rgb(' + base.map((v, i) => Math.round(v + (c[i] - v) * 0.07)).join(', ') + ')');
+    }
+    function applyColour(hex, animate) {
+      const to = rgbOf(hex);
+      const from = themeNow.slice();
+      cancelAnimationFrame(themeRaf);
+      const t0 = performance.now();
+      const DUR = animate ? 700 : 0;
+      const step = now => {
+        const p = DUR ? Math.min(1, (now - t0) / DUR) : 1;
+        const e = p * p * (3 - 2 * p);
+        setThemeRgb(from.map((v, i) => Math.round(v + (to[i] - v) * e)));
+        if (p < 1) themeRaf = requestAnimationFrame(step);
+      };
+      themeRaf = requestAnimationFrame(step);
+    }
+    function pickTheme(hex, name, animate) {
+      applyColour(hex, animate !== false);
+      $('themeName').textContent = name;
+      $('themeHex').textContent = hex.toUpperCase();
+      $('themePicker').value = hex;
+      document.querySelectorAll('#themeSwatches .swatch').forEach(b =>
+        b.classList.toggle('active', b.dataset.hex.toLowerCase() === hex.toLowerCase()));
+      try { localStorage.setItem('aeth-theme', JSON.stringify({ hex: hex, name: name })); } catch (e) {}
+    }
+
+    // Menu 6 becomes Theme & Colour
+    (function buildThemeMenu() {
+      const acc = document.querySelector('.menu-accordion[data-menu="6"]');
+      acc.querySelector('.menu-acc-header > span').textContent = '6. Theme & Colour';
+      acc.querySelector('.menu-acc-body').innerHTML =
+        '<div class="field-label"><span>Colour Theme</span><span id="themeName">Cyan</span></div>' +
+        '<div class="theme-swatches" id="themeSwatches">' +
+          THEMES.map(t => '<button type="button" class="swatch" data-hex="' + t.hex + '" data-name="' + t.name +
+            '" title="' + t.name + '" style="background:' + t.hex + '"></button>').join('') +
+        '</div>' +
+        '<div class="field-label" style="margin-top:12px;"><span>Custom Colour</span><span id="themeHex">#00F0FF</span></div>' +
+        '<input id="themePicker" type="color" value="#00f0ff" class="theme-picker" />';
+      document.querySelectorAll('#themeSwatches .swatch').forEach(b =>
+        b.onclick = () => pickTheme(b.dataset.hex, b.dataset.name));
+      $('themePicker').oninput = e => pickTheme(e.target.value, 'Custom');
+    })();
+
+    (function restoreTheme() {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem('aeth-theme') || 'null'); } catch (e) {}
+      if (saved && saved.hex) pickTheme(saved.hex, saved.name || 'Custom', false);
+      else setThemeRgb([0, 240, 255]);
+    })();
+
+    const tint = document.createElement('div');
+    tint.id = 'themeTint';
+    document.body.appendChild(tint);
+
+    // ===== v10 =====
+    // Zoom now scales the picture/video inside its frame; the frame keeps its menu size.
+    function applyMediaZoom() {
+      $('stage').querySelectorAll('img, video').forEach(m => { m.style.scale = String(state.zoom); });
+    }
+    setZoom = function (val) {
+      state.zoom = clamp(Math.round(val * 100) / 100, 0.5, 2.0);
+      const pct = Math.round(state.zoom * 100) + '%';
+      document.documentElement.style.setProperty('--stage-zoom', 1); // stage itself no longer scales
+      $('zoomLabel').textContent = pct;
+      $('zoomMenuVal').textContent = pct;
+      $('zoomSlider').value = Math.round(state.zoom * 100);
+      applyMediaZoom();
+    };
+    const _renderStageV8 = renderStage;
+    renderStage = function () {
+      _renderStageV8();
+      applyMediaZoom();
+    };
+
+    // On launch, open the folder tray (largest folder) instead of the single picture view
+    const _onScanV9 = window.onDirectStorageScanned;
+    window.onDirectStorageScanned = function () {
+      _onScanV9();
+      if (!state.trayAutoOpened && !state.activeFolderId && state.folderMeta.length) {
+        state.trayAutoOpened = true;
+        selectStorageFolder(state.folderMeta[0], true);
+      }
+    };
+
+    // ===== Resume position for videos played with sound =====
+    function getResumePos(url) { try { return (JSON.parse(localStorage.getItem('aeth-pos') || '{}')[url]) || 0; } catch (e) { return 0; } }
+    function saveResumePos(url, t) {
+      try { const o = JSON.parse(localStorage.getItem('aeth-pos') || '{}'); o[url] = Math.floor(t); localStorage.setItem('aeth-pos', JSON.stringify(o)); } catch (e) {}
+    }
+    function clearResumePos(url) {
+      try { const o = JSON.parse(localStorage.getItem('aeth-pos') || '{}'); delete o[url]; localStorage.setItem('aeth-pos', JSON.stringify(o)); } catch (e) {}
+    }
+
+    // ===== People: on-device face grouping =====
+    // Models are downloaded the first time you tap "Scan faces" (needs internet).
+    const FACE_LIB_URL = 'https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js';
+    const FACE_MODEL_URL = 'https://raw.githubusercontent.com/justadudewhohacks/face-api.js/master/weights/';
+    const FACE_KEY = 'aeth-faces-v1';
+    const FACE_MATCH = 0.5;    // a face joins a person if it is this close to one of that person's saved faces
+    const FACE_VERSION = 2;    // bump when the scan changes, so old results are rebuilt
+    let faceNetsReady = null;
+    let faceScanning = false;
+    let faceCancel = false;
+    state.people = [];
+    state.faceFilter = null;   // person key (string) or null
+    state.trayQuery = '';
+    state.folderItems = null;
+
+    function setPeopleStatus(t) { const el = $('peopleStatus'); if (el) el.textContent = t || ''; }
+    function escHtml(t) { return String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+
+    function loadFaceLib() {
+      if (window.faceapi) return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        const sc = document.createElement('script');
+        sc.src = FACE_LIB_URL;
+        sc.onload = () => resolve();
+        sc.onerror = () => reject(new Error('Could not download the face library. Check the internet connection.'));
+        document.head.appendChild(sc);
+      });
+    }
+    function loadFaceNets() {
+      if (!faceNetsReady) {
+        faceNetsReady = loadFaceLib().then(() => Promise.all([
+          faceapi.nets.tinyFaceDetector.loadFromUri(FACE_MODEL_URL),
+          faceapi.nets.faceLandmark68Net.loadFromUri(FACE_MODEL_URL),
+          faceapi.nets.faceRecognitionNet.loadFromUri(FACE_MODEL_URL)
+        ])).catch(err => { faceNetsReady = null; throw new Error('Face models could not be downloaded. ' + (err && err.message ? err.message : '')); });
+      }
+      return faceNetsReady;
+    }
+
+    function readFaceDb() {
+      try { const d = JSON.parse(localStorage.getItem(FACE_KEY) || 'null'); if (d && d.v === FACE_VERSION && d.faces) { d.names = d.names || {}; d.scanned = d.scanned || {}; return d; } } catch (e) {}
+      return { v: FACE_VERSION, scanned: {}, faces: [], names: {} };
+    }
+    function writeFaceDb(db) {
+      try { localStorage.setItem(FACE_KEY, JSON.stringify(db)); return true; }
+      catch (e) { setPeopleStatus('Storage is full, so new faces may not be saved.'); return false; }
+    }
+
+    function faceDist(a, b) {
+      let sum = 0;
+      for (let k = 0; k < a.length; k++) { const dv = a[k] - b[k]; sum += dv * dv; }
+      return Math.sqrt(sum);
+    }
+
+    // Faces are grouped in scan order. A face joins a person only if it is close to one of
+    // that person's saved faces. Each group's key is the index of its first face, so names stay put.
+    function buildPeople(db) {
+      const groups = [];
+      db.faces.forEach((f, fi) => {
+        let best = -1, bestD = Infinity;
+        groups.forEach((g, i) => {
+          g.samples.forEach(sd => { const d = faceDist(sd, f.d); if (d < bestD) { bestD = d; best = i; } });
+        });
+        if (best >= 0 && bestD < FACE_MATCH) {
+          const g = groups[best];
+          if (g.samples.length < 12) g.samples.push(f.d);
+          g.count++;
+          g.urls.add(f.u);
+        } else {
+          groups.push({ key: String(fi), samples: [f.d], count: 1, urls: new Set([f.u]), crop: f.c });
+        }
+      });
+      groups.sort((a, b) => b.count - a.count);
+      groups.forEach(g => { g.name = (db.names && db.names[g.key]) || ''; });
+      return groups;
+    }
+
+    function refreshPeople() {
+      state.people = buildPeople(readFaceDb());
+      renderPeopleStrip();
+    }
+    function findPerson(key) { return (state.people || []).find(p => p.key === key) || null; }
+
+    function renamePerson(key) {
+      const db = readFaceDb();
+      const nm = window.prompt('Name this person', (db.names && db.names[key]) || '');
+      if (nm === null) return false;
+      const t = nm.trim();
+      if (t) db.names[key] = t; else delete db.names[key];
+      writeFaceDb(db);
+      refreshPeople();
+      return true;
+    }
+
+    function renderPeopleStrip() {
+      const strip = $('peopleStrip');
+      if (!strip) return;
+      const base = state.folderItems || state.items || [];
+      const shown = (state.people || []).map(p => ({ p, n: base.filter(it => p.urls.has(it.url)).length })).filter(x => x.n > 0);
+      strip.innerHTML = shown.map(x => `
+        <button class="person-chip ${state.faceFilter === x.p.key ? 'active' : ''}" data-pid="${x.p.key}" type="button">
+          <img src="${x.p.crop}" alt="">
+          <span class="person-name">${x.p.name ? escHtml(x.p.name) : 'Unnamed'}</span>
+          <span class="person-count">${x.n} photos</span>
+          <i class="person-rename" data-rkey="${x.p.key}">✎</i>
+        </button>`).join('');
+      strip.querySelectorAll('.person-chip').forEach(b => {
+        b.onclick = () => {
+          const key = b.dataset.pid;
+          if (state.faceFilter === key) { state.faceFilter = null; }
+          else {
+            const p = findPerson(key);
+            if (p && !p.name) renamePerson(key);   // name a person before filtering by them
+            state.faceFilter = key;
+          }
+          recomputeTrayItems();
+        };
+      });
+      strip.querySelectorAll('.person-rename').forEach(r => {
+        r.onclick = e => { e.stopPropagation(); if (renamePerson(r.dataset.rkey)) recomputeTrayItems(); };
+      });
+    }
+
+    // Shows the tray items matching the active person and the name search
+    function recomputeTrayItems() {
+      if (!state.faceFilter && !state.trayQuery) {
+        if (state.folderItems) { state.items = state.folderItems; state.folderItems = null; }
+      } else {
+        if (!state.folderItems) state.folderItems = state.items.slice();
+        let r = state.folderItems;
+        if (state.faceFilter) {
+          const person = findPerson(state.faceFilter);
+          r = person ? r.filter(it => person.urls.has(it.url)) : [];
+        }
+        if (state.trayQuery) {
+          const q = state.trayQuery.toLowerCase();
+          const byName = new Set();   // photos of people whose name matches
+          (state.people || []).forEach(p => { if (p.name && p.name.toLowerCase().includes(q)) p.urls.forEach(u => byName.add(u)); });
+          r = r.filter(it => byName.has(it.url) || (it.name || '').toLowerCase().includes(q));
+        }
+        state.items = r;
+      }
+      state.index = 0;
+      if (state.selectedIndices && state.selectedIndices.clear) state.selectedIndices.clear();
+      renderTrayItems();
+      renderPeopleStrip();
+      const parts = [];
+      if (state.faceFilter) { const p = findPerson(state.faceFilter); parts.push(p && p.name ? p.name : 'person'); }
+      if (state.trayQuery) parts.push(`"${state.trayQuery}"`);
+      setPeopleStatus(parts.length ? `${state.items.length} shown: ${parts.join(' · ')}` : '');
+    }
+
+    function loadImg(src) {
+      return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+    }
+    function faceCropUrl(img, box) {
+      const c = document.createElement('canvas'); c.width = 48; c.height = 48;
+      const x = Math.max(0, box.x - box.width * 0.15), y = Math.max(0, box.y - box.height * 0.15);
+      const w = Math.min(img.naturalWidth - x, box.width * 1.3), h = Math.min(img.naturalHeight - y, box.height * 1.3);
+      c.getContext('2d').drawImage(img, x, y, w, h, 0, 0, 48, 48);
+      return c.toDataURL('image/jpeg', 0.6);
+    }
+
+    function setScanButton(scanning) {
+      const b = $('peopleScanBtn');
+      b.textContent = scanning ? '⏹ Stop' : '👤 Scan faces';
+    }
+
+    // Promise-based (no async/await) so it runs on older Android WebViews
+    function scanFaces() {
+      if (faceScanning) return;
+      const items = (state.folderItems || state.items || []).filter(it => it.type === 'image' || it.type === 'video');
+      if (!items.length) { setPeopleStatus('Open a folder first.'); return; }
+      faceScanning = true; faceCancel = false;
+      setScanButton(true);
+      setPeopleStatus('Downloading face models (first time only)…');
+      loadFaceNets().then(() => {
+        const db = readFaceDb();
+        // photos first, videos last, so the quicker results show up sooner
+        const todo = items.filter(it => !db.scanned[it.url]).sort((a, b) => (a.type === 'video') - (b.type === 'video'));
+        scanOne(todo, 0, db, () => {
+          writeFaceDb(db);
+          faceScanning = false;
+          setScanButton(false);
+          state.faceFilter = null;
+          refreshPeople();
+          recomputeTrayItems();
+          setPeopleStatus(faceCancel ? `Stopped. ${state.people.length} people so far.`
+                                     : `Done. ${state.people.length} people found in scanned items.`);
+        });
+      }).catch(e => {
+        faceScanning = false;
+        setScanButton(false);
+        setPeopleStatus(e && e.message ? e.message : 'Face scan failed.');
+      });
+    }
+
+    function scanOne(list, i, db, done) {
+      if (faceCancel || i >= list.length) { done(); return; }
+      const it = list[i];
+      setPeopleStatus(`Scanning ${i + 1} of ${list.length}…`);
+      const next = () => {
+        db.scanned[it.url] = 1;
+        if ((i + 1) % 20 === 0) writeFaceDb(db);
+        setTimeout(() => scanOne(list, i + 1, db, done), 60);   // give the screen time to redraw
+      };
+      const bridge = window.AndroidDirectStorage;
+      const src = bridge && bridge.getFaceThumbDataUrl ? bridge.getFaceThumbDataUrl(it.url, it.type === 'video') : '';
+      if (!src) { next(); return; }
+      loadImg(src)
+        .then(img => faceapi.detectAllFaces(img, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }))
+          .withFaceLandmarks().withFaceDescriptors()
+          .then(found => {
+            found.forEach(r => db.faces.push({ u: it.url, d: Array.from(r.descriptor).map(v => Math.round(v * 10000) / 10000), c: faceCropUrl(img, r.detection.box) }));
+          }))
+        .catch(e => console.warn('face scan', e))
+        .then(next);
+    }
+
+    $('peopleScanBtn').onclick = () => { if (faceScanning) { faceCancel = true; setPeopleStatus('Stopping after this photo…'); } else scanFaces(); };
+    $('traySearch').oninput = e => { state.trayQuery = e.target.value.trim(); recomputeTrayItems(); };
+    refreshPeople();
+
+
+    // ===== Games: Tic-Tac-Toe, 2048, Memory Match =====
+    let gameStop = null;   // cleans up the running game (timers, key listeners)
+    function openGames() { $('gamesOverlay').hidden = false; pushLayer('games'); showGamesMenu(); }
+    function closeGames() { stopGame(); $('gamesOverlay').hidden = true; }
+    function stopGame() { if (gameStop) { try { gameStop(); } catch (e) {} gameStop = null; } }
+    function showGamesMenu() {
+      stopGame();
+      $('gamesTitle').textContent = 'Games';
+      $('gamesMenu').hidden = false;
+      $('gameArea').innerHTML = '';
+    }
+    function startGame(id) {
+      stopGame();
+      $('gamesMenu').hidden = true;
+      if (id === 'ttt') tttGame(); else if (id === '2048') game2048(); else memoryGame();
+    }
+    function gameTop(title, extra) {
+      return `<div class="game-top"><button class="game-back" type="button">← Games</button><span>${extra || ''}</span></div>`;
+    }
+
+    function tttGame() {
+      $('gamesTitle').textContent = 'Tic-Tac-Toe';
+      const LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+      let board, turn, over, mode = 'cpu', timer = null;
+      const score = { X: 0, O: 0 };
+      $('gameArea').innerHTML = gameTop('') + `
+        <div class="ttt-mode">
+          <button type="button" data-m="cpu" class="on">vs Computer</button>
+          <button type="button" data-m="2p">2 Players</button>
+        </div>
+        <div class="game-msg" id="tttMsg"></div>
+        <div class="ttt-grid" id="tttGrid"></div>
+        <div class="game-msg" id="tttScore"></div>
+        <button class="game-reset" id="tttReset" type="button">New game</button>`;
+      const winnerOf = b => {
+        for (const L of LINES) if (b[L[0]] && b[L[0]] === b[L[1]] && b[L[0]] === b[L[2]]) return b[L[0]];
+        return b.indexOf('') < 0 ? 'draw' : null;
+      };
+      const cpuMove = () => {
+        const empty = []; board.forEach((v, i) => { if (!v) empty.push(i); });
+        for (const p of ['O', 'X']) {
+          for (const i of empty) { const t = board.slice(); t[i] = p; if (winnerOf(t) === p) return i; }
+        }
+        if (!board[4]) return 4;
+        const corners = [0, 2, 6, 8].filter(i => !board[i]);
+        if (corners.length) return corners[Math.floor(Math.random() * corners.length)];
+        return empty[0];
+      };
+      const draw = () => {
+        $('tttGrid').innerHTML = board.map((v, i) =>
+          `<button class="ttt-cell ${v === 'X' ? 'x' : v === 'O' ? 'o' : ''}" data-i="${i}" type="button">${v}</button>`).join('');
+        $('tttGrid').querySelectorAll('.ttt-cell').forEach(c => c.onclick = () => play(+c.dataset.i));
+        $('tttScore').textContent = `X ${score.X}   ·   O ${score.O}`;
+      };
+      const msg = t => { $('tttMsg').textContent = t; };
+      const afterMove = () => {
+        draw();
+        const w = winnerOf(board);
+        if (w) {
+          over = true;
+          if (w === 'draw') msg('Draw!');
+          else { score[w]++; msg(`${w} wins!`); }
+          draw();
+          return;
+        }
+        turn = turn === 'X' ? 'O' : 'X';
+        msg(mode === 'cpu' && turn === 'O' ? 'Computer is thinking…' : `${turn}'s turn`);
+        if (mode === 'cpu' && turn === 'O') {
+          timer = setTimeout(() => { timer = null; if (over) return; board[cpuMove()] = 'O'; afterMove(); }, 450);
+        }
+      };
+      const play = i => {
+        if (over || board[i] || (mode === 'cpu' && turn === 'O')) return;
+        board[i] = turn; afterMove();
+      };
+      const reset = () => {
+        if (timer) { clearTimeout(timer); timer = null; }
+        board = ['', '', '', '', '', '', '', '', '']; turn = 'X'; over = false;
+        msg(`X's turn`); draw();
+      };
+      $('gameArea').querySelectorAll('.ttt-mode button').forEach(b => b.onclick = () => {
+        mode = b.dataset.m;
+        $('gameArea').querySelectorAll('.ttt-mode button').forEach(x => x.classList.toggle('on', x === b));
+        reset();
+      });
+      $('tttReset').onclick = reset;
+      reset();
+      gameStop = () => { if (timer) clearTimeout(timer); };
+    }
+
+    function game2048() {
+      $('gamesTitle').textContent = '2048';
+      let best = +(localStorage.getItem('aeth-2048-best') || 0);
+      let g, score;
+      $('gameArea').innerHTML = gameTop('') + `
+        <div class="game-msg">Score <span id="g2Score">0</span> · Best <span id="g2Best">${best}</span></div>
+        <div class="g2-grid" id="g2Grid"></div>
+        <div class="game-msg" id="g2Msg">Swipe or use the arrow keys</div>
+        <button class="game-reset" id="g2New" type="button">New game</button>`;
+      const grid = $('g2Grid');
+      const spawn = () => {
+        const empty = [];
+        g.forEach((r, y) => r.forEach((v, x) => { if (!v) empty.push([x, y]); }));
+        if (!empty.length) return;
+        const e = empty[Math.floor(Math.random() * empty.length)];
+        g[e[1]][e[0]] = Math.random() < 0.9 ? 2 : 4;
+      };
+      const render = () => {
+        grid.innerHTML = g.map(r => r.map(v => v
+          ? `<div class="g2-cell" style="background:hsl(${(Math.log(v) / Math.LN2 * 40) % 360},70%,65%)">${v}</div>`
+          : `<div class="g2-cell" style="background:#14213a"></div>`).join('')).join('');
+        $('g2Score').textContent = score;
+        $('g2Best').textContent = best;
+      };
+      const slide = vals => {
+        const v = vals.filter(x => x), out = []; let gained = 0;
+        for (let i = 0; i < v.length; i++) {
+          if (v[i] && v[i] === v[i + 1]) { out.push(v[i] * 2); gained += v[i] * 2; i++; }
+          else out.push(v[i]);
+        }
+        while (out.length < 4) out.push(0);
+        return { row: out, gained };
+      };
+      const canMove = () => {
+        for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+          if (!g[y][x]) return true;
+          if (x < 3 && g[y][x] === g[y][x + 1]) return true;
+          if (y < 3 && g[y][x] === g[y + 1][x]) return true;
+        }
+        return false;
+      };
+      const move = dir => {
+        let changed = false;
+        for (let k = 0; k < 4; k++) {
+          const line = [];
+          for (let j = 0; j < 4; j++) {
+            if (dir === 'L') line.push([j, k]);
+            else if (dir === 'R') line.push([3 - j, k]);
+            else if (dir === 'U') line.push([k, j]);
+            else line.push([k, 3 - j]);
+          }
+          const r = slide(line.map(c => g[c[1]][c[0]]));
+          r.row.forEach((v, j) => {
+            const c = line[j];
+            if (g[c[1]][c[0]] !== v) changed = true;
+            g[c[1]][c[0]] = v;
+          });
+          score += r.gained;
+        }
+        if (changed) {
+          spawn();
+          if (score > best) { best = score; try { localStorage.setItem('aeth-2048-best', String(best)); } catch (e) {} }
+          render();
+          $('g2Msg').textContent = canMove() ? 'Swipe or use the arrow keys' : 'Game over, tap New game';
+        }
+      };
+      const newGame = () => {
+        g = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]; score = 0;
+        spawn(); spawn(); render();
+        $('g2Msg').textContent = 'Swipe or use the arrow keys';
+      };
+      const keys = { ArrowLeft: 'L', ArrowRight: 'R', ArrowUp: 'U', ArrowDown: 'D' };
+      const onKey = e => { if (keys[e.key]) { e.preventDefault(); move(keys[e.key]); } };
+      let sx = 0, sy = 0;
+      const onStart = e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; };
+      const onEnd = e => {
+        const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 30) return;
+        if (Math.abs(dx) > Math.abs(dy)) move(dx > 0 ? 'R' : 'L'); else move(dy > 0 ? 'D' : 'U');
+      };
+      document.addEventListener('keydown', onKey);
+      grid.addEventListener('touchstart', onStart, { passive: true });
+      grid.addEventListener('touchend', onEnd, { passive: true });
+      $('g2New').onclick = newGame;
+      newGame();
+      gameStop = () => { document.removeEventListener('keydown', onKey); };
+    }
+
+    function memoryGame() {
+      $('gamesTitle').textContent = 'Memory Match';
+      const EMO = ['🍎', '🍌', '🍇', '🍓', '🥝', '🍒', '🍑', '🍍'];
+      $('gameArea').innerHTML = gameTop('') + `
+        <div class="game-msg">Moves <span id="memMoves">0</span></div>
+        <div class="mem-grid" id="memGrid"></div>
+        <div class="game-msg" id="memMsg"></div>
+        <button class="game-reset" id="memNew" type="button">New game</button>`;
+      let cards, open, moves, lock, matched, timer = null;
+      const render = () => {
+        $('memGrid').innerHTML = cards.map((c, i) => {
+          const shown = c.up || c.done;
+          return `<button class="mem-card ${shown ? 'up' : ''} ${c.done ? 'done' : ''}" data-i="${i}" type="button">${shown ? c.e : '?'}</button>`;
+        }).join('');
+        $('memGrid').querySelectorAll('.mem-card').forEach(b => b.onclick = () => flip(+b.dataset.i));
+        $('memMoves').textContent = moves;
+      };
+      const flip = i => {
+        if (lock || cards[i].up || cards[i].done) return;
+        cards[i].up = true; open.push(i); render();
+        if (open.length < 2) return;
+        moves++; lock = true;
+        const a = open[0], b = open[1];
+        if (cards[a].e === cards[b].e) {
+          cards[a].done = cards[b].done = true; matched += 2; open = []; lock = false; render();
+          if (matched === cards.length) $('memMsg').textContent = `Solved in ${moves} moves!`;
+        } else {
+          timer = setTimeout(() => {
+            timer = null;
+            cards[a].up = cards[b].up = false; open = []; lock = false; render();
+          }, 700);
+        }
+      };
+      const newGame = () => {
+        if (timer) { clearTimeout(timer); timer = null; }
+        const deck = EMO.concat(EMO).map((e, i) => ({ e: e, id: i, up: false, done: false }));
+        for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = deck[i]; deck[i] = deck[j]; deck[j] = t; }
+        cards = deck; open = []; moves = 0; lock = false; matched = 0;
+        $('memMsg').textContent = '';
+        render();
+      };
+      $('memNew').onclick = newGame;
+      newGame();
+      gameStop = () => { if (timer) clearTimeout(timer); };
+    }
+
+    // ===== App guide (mind map) =====
+    const GUIDE = [
+      ['Tray', ['Sort: Name, Size, Date & time, File type (tap again to reverse)', 'Search by file name or person', 'Folder dropdown and folder title', 'Press a tile for 5 s to select several', 'Scan faces: filter by person, name them', 'Layout: Grid or Detailed (name, date, size, type)', 'Tile shapes: Square, Hexagon, Star']],
+      ['Viewing', ['Single, 3D carousel and 3D spatial stage modes', 'Zoom, pinch and fit options', 'Whole-photo view on shaped frames']],
+      ['Video', ['Tap: play with sound (preview is silent)', 'Double-tap: full-screen player', 'Swipe ←→: skip 30 s (long swipe 1 min)', 'Left side ↕: brightness, right side ↕: volume', '🔒 lock, ⟷ horizontal, 🔄 auto rotate', 'Fill / Fit / Stretch, ⛶ full screen', '📺 share screen to a TV', 'ℹ file properties', 'MKV and other formats: built-in player']],
+      ['Menu ☰', ['Tray View, Studio controls, Theme and colour', 'Folders and friend-room sync', 'Games: Tic-Tac-Toe, 2048, Memory Match']],
+      ['Files', ['Select several to view in the stage', 'Copy, move, create folder, delete', 'ℹ shows name, size, date, location']],
+    ];
+    function renderGuide() {
+      const branches = GUIDE.map(b => '<div class="mm-branch"><div class="mm-title">' + b[0] + '</div><ul>' +
+        b[1].map(t => '<li>' + t + '</li>').join('') + '</ul></div>').join('');
+      $('guideMap').innerHTML = '<div class="mm-root">Aetheria 3D TV Gallery</div><div class="mm-grid">' + branches + '</div>';
+    }
+    $('trayInfoBtn').onclick = () => { renderGuide(); $('guideOverlay').hidden = false; };
+    $('guideCloseBtn').onclick = () => { $('guideOverlay').hidden = true; };
+
+    // ===== File properties =====
+    function showProps(item, extra) {
+      if (!item) return;
+      const rows = [
+        ['Name', item.name || '—'],
+        ['Type', (itemExt(item) ? itemExt(item).toUpperCase() : '—') + ' · ' + (item.type === 'video' ? 'Video' : 'Photo')],
+        ['Size', (item.sizeFormatted || '—') + (item.sizeBytes ? ' (' + item.sizeBytes.toLocaleString() + ' bytes)' : '')],
+        ['Date & time', fmtDateTime(item.dateMs) || '—'],
+        ['Folder', item.folderName || '—'],
+        ['Location', item.path || '—'],
+      ];
+      if (extra && extra.width) rows.push(['Dimensions', extra.width + ' × ' + extra.height]);
+      if (extra && extra.duration) rows.push(['Duration', svFmt(extra.duration)]);
+      $('propsBody').innerHTML = rows.map(r => '<div class="props-row"><span></span><span></span></div>').join('');
+      $('propsBody').querySelectorAll('.props-row').forEach((el, i) => {
+        el.children[0].textContent = rows[i][0];
+        el.children[1].textContent = rows[i][1];
+      });
+      $('propsOverlay').hidden = false;
+    }
+    $('propsCloseBtn').onclick = () => { $('propsOverlay').hidden = true; };
+    $('propsOverlay').addEventListener('click', e => { if (e.target === $('propsOverlay')) $('propsOverlay').hidden = true; });
+    $('trayPropsBtn').onclick = () => {
+      const first = state.selectedIndices.values().next().value;
+      showProps(state.items[first]);
+    };
+    $('svInfo').onclick = () => {
+      const p = svPlayer();
+      showProps(sv.item, { width: p.videoWidth, height: p.videoHeight, duration: p.duration });
+    };
+
+    $('openGamesBtn').onclick = openGames;
+    $('gamesCloseBtn').onclick = () => { popLayer('games'); closeGames(); };
+    $('gamesMenu').querySelectorAll('[data-game]').forEach(b => b.onclick = () => startGame(b.dataset.game));
+    $('gameArea').addEventListener('click', e => {
+      if (e.target.closest && e.target.closest('.game-back')) showGamesMenu();
+    });
+
+    window.aetheriaBootOK = true;
+  </script>
+</body>
+</html>
