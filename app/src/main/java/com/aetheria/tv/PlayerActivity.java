@@ -3,6 +3,8 @@ package com.aetheria.tv;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.PictureInPictureParams;
+import android.content.SharedPreferences;
+import android.os.BatteryManager;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.database.Cursor;
@@ -74,6 +76,18 @@ public class PlayerActivity extends Activity {
     private TextView rotBtn;
     private int rotIdx = 0;
     private boolean inPip = false;
+    private static final String RESUME_PREFS = "aeth-resume";
+    private static final long SAVE_EVERY_MS = 5000;
+    private boolean lowBatteryWarned = false;
+    private long resumeFrom = 0;
+    private final Runnable saveTicker = new Runnable() {
+        @Override
+        public void run() {
+            savePosition();
+            checkBattery();
+            handler.postDelayed(this, SAVE_EVERY_MS);
+        }
+    };
     private final Runnable hideChipsRunnable = new Runnable() {
         @Override
         public void run() {
@@ -184,15 +198,24 @@ public class PlayerActivity extends Activity {
         playerView.setPlayer(player);
         player.addListener(new Player.Listener() {
             @Override
+            public void onPlaybackStateChanged(int state) {
+                if (state == Player.STATE_ENDED) savePosition();
+            }
+
+            @Override
             public void onPlayerError(PlaybackException error) {
                 Toast.makeText(PlayerActivity.this,
                         "This file cannot be played (" + error.getErrorCodeName() + ")",
                         Toast.LENGTH_LONG).show();
             }
         });
-        player.setMediaItem(MediaItem.fromUri(mediaUri));
+        // Resume where the video was left off (minimized, closed, low battery, etc.)
+        resumeFrom = getSharedPreferences(RESUME_PREFS, MODE_PRIVATE).getLong(mediaUri.toString(), 0);
+        player.setMediaItem(MediaItem.fromUri(mediaUri), resumeFrom);
         player.prepare();
         player.play();
+        if (resumeFrom > 5000) showHint("⏯ Resumed at " + formatTime(resumeFrom));
+        handler.postDelayed(saveTicker, SAVE_EVERY_MS);
     }
 
     /** Adds the one-icon Fill / Fit / Stretch toggle right after the total time in the controller. */
@@ -282,6 +305,44 @@ public class PlayerActivity extends Activity {
 
     private static float clampf(float v, float lo, float hi) {
         return Math.max(lo, Math.min(hi, v));
+    }
+
+    /** Remembers the playback position for this file; forgets it once the video has finished. */
+    private void savePosition() {
+        if (player == null || mediaUri == null) return;
+        try {
+            long dur = player.getDuration();
+            long pos = player.getCurrentPosition();
+            SharedPreferences.Editor ed = getSharedPreferences(RESUME_PREFS, MODE_PRIVATE).edit();
+            if (dur > 0 && pos >= dur - 5000) ed.remove(mediaUri.toString());
+            else if (pos > 5000) ed.putLong(mediaUri.toString(), pos);
+            ed.apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Saves the position and tells the viewer when the battery is low and not charging. */
+    private void checkBattery() {
+        try {
+            BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+            int level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            boolean charging = bm.isCharging();
+            if (level > 0 && level <= 15 && !charging) {
+                if (!lowBatteryWarned) {
+                    lowBatteryWarned = true;
+                    savePosition();
+                    showHint("🔋 Battery low — position saved");
+                }
+            } else {
+                lowBatteryWarned = false;
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String formatTime(long ms) {
+        long s = ms / 1000;
+        return String.format(Locale.US, "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60);
     }
 
     private void showHint(String text) {
@@ -418,6 +479,7 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
+        savePosition();
         if (player != null && player.isPlaying()) enterMiniWindow();
     }
 
@@ -490,12 +552,15 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        savePosition();
         if (player != null) player.pause();
     }
 
     @Override
     protected void onDestroy() {
         handler.removeCallbacks(hideHint);
+        handler.removeCallbacks(saveTicker);
+        savePosition();
         if (playerView != null) playerView.setPlayer(null);
         if (player != null) {
             player.release();
