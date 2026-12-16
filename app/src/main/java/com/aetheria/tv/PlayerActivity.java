@@ -130,7 +130,7 @@ public class PlayerActivity extends Activity {
         addRotateButtonNextToTotalTime();
         playerView.setControllerVisibilityListener(new PlayerView.ControllerVisibilityListener() {
             @Override
-            public void onControllerVisibilityChanged(int visibility) {
+            public void onVisibilityChanged(int visibility) {
                 handler.removeCallbacks(hideChipsRunnable);
                 showChips(visibility == View.VISIBLE);
             }
