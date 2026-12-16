@@ -1249,6 +1249,11 @@
     #traySelectedCount { padding: 4px 6px 6px; white-space: normal; word-break: break-all; }
     #deleteActionDropdown { position: static !important; width: 100% !important; margin-top: 6px; }
     #trayPropsBtn { text-align: left; }
+    /* v33: folder list lives in the menu drawer as a dropdown */
+    #drawer .drawer-folder-box { padding: 10px 12px; border-bottom: 1px solid rgba(var(--accent-rgb),0.25); }
+    #drawer #trayFolderWrap { position: relative; width: 100%; }
+    #drawer #trayFolderBtn { width: 100%; justify-content: space-between; }
+    #drawer #trayFolderPanel { position: static !important; width: 100% !important; max-height: 300px; overflow-y: auto; margin-top: 6px; box-shadow: none !important; }
   </style>
 </head>
 <body>
@@ -1354,14 +1359,6 @@
           <div id="trayFolderSub" style="font-size:0.72rem;color:#9cb3d1;"></div>
         </div>
         <button id="trayInfoBtn" type="button" title="How to use" class="info-btn">i</button>
-        <div class="folder-dropdown-wrap" id="trayFolderWrap">
-          <button id="trayFolderBtn" class="folder-dropdown-btn" type="button" title="Choose folder">
-            <span>📁</span>
-            <span class="folder-label-txt" id="trayFolderLabel">Folder</span>
-            <span>▼</span>
-          </button>
-          <div id="trayFolderPanel"></div>
-        </div>
       </div>
       </div>
 
@@ -1471,6 +1468,17 @@
     <div class="drawer-header">
       <strong style="color:var(--accent);">Studio Controls (7 Menus)</strong>
       <button id="closeDrawerBtn">✕</button>
+    </div>
+    <div class="drawer-folder-box">
+      <div style="font-size:0.78rem;color:#9cb3d1;margin:4px 0 6px;">Folder</div>
+        <div class="folder-dropdown-wrap" id="trayFolderWrap">
+          <button id="trayFolderBtn" class="folder-dropdown-btn" type="button" title="Choose folder">
+            <span>📁</span>
+            <span class="folder-label-txt" id="trayFolderLabel">Folder</span>
+            <span>▼</span>
+          </button>
+          <div id="trayFolderPanel"></div>
+        </div>
     </div>
 
     <!-- Games -->
@@ -2016,6 +2024,7 @@
 
     window.pickFolderFromDropdown = function(idx) {
       const allFolders = getAllFoldersCombined();
+      closeDrawer();
       selectStorageFolder(allFolders[idx], true);
     };
 
@@ -3604,6 +3613,9 @@
         state.trayAutoOpened = true;
         const f = state.folderMeta.find(x => x.id === state.activeFolderId) || state.folderMeta[0];
         selectStorageFolder(f, true);
+        // Open the square folder tray straight away, so the single-item stage never shows at launch
+        state.selectMode = false;
+        openFolderTray();
       }
     };
 
