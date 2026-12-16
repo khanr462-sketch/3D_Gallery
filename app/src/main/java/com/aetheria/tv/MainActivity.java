@@ -208,12 +208,20 @@ public static class StorageBridge {
             android.net.Uri uri = android.net.Uri.parse(uriString);
             android.graphics.Bitmap bmp;
             if (isVideo) {
+                bmp = null;
                 android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
                 try {
                     r.setDataSource(activity, uri);
-                    bmp = r.getFrameAtTime(1000000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                    long[] times = {1000000L, 0L, 5000000L};
+                    for (long t : times) {
+                        bmp = r.getFrameAtTime(t, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                        if (bmp != null) break;
+                    }
+                    if (bmp == null) bmp = r.getFrameAtTime();
+                } catch (Exception ignored) {
+                    bmp = null;
                 } finally {
-                    r.release();
+                    try { r.release(); } catch (Exception ignored) { }
                 }
             } else {
                 android.graphics.BitmapFactory.Options probe = new android.graphics.BitmapFactory.Options();

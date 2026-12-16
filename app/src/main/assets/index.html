@@ -1254,6 +1254,13 @@
     #drawer #trayFolderWrap { position: relative; width: 100%; }
     #drawer #trayFolderBtn { width: 100%; justify-content: space-between; }
     #drawer #trayFolderPanel { position: static !important; width: 100% !important; max-height: 300px; overflow-y: auto; margin-top: 6px; box-shadow: none !important; }
+    /* v34: folder rows show the folder NAME first, count and size underneath */
+    .folder-dd-item { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+    .folder-dd-item .fdd-name { font-weight: 700; color: #eef6ff; white-space: normal; word-break: break-word; }
+    .folder-dd-item .fdd-meta { font-size: 0.72rem; color: #9cb3d1; white-space: normal; }
+    .folder-dd-item.active .fdd-name { color: var(--accent); }
+    #drawer .folder-dropdown-wrap { position: relative; }
+    #drawer #trayFolderPanel { position: static !important; top: auto !important; left: auto !important; right: auto !important; transform: none !important; width: 100% !important; }
   </style>
 </head>
 <body>
@@ -2013,8 +2020,8 @@
       const empty = `<div style="padding:10px;font-size:0.78rem;color:#9cb3d1;">No folders scanned yet.</div>`;
       const html = allFolders.length ? allFolders.map((f, idx) => `
         <div class="folder-dd-item ${f.id === state.activeFolderId ? 'active' : ''}" onclick="pickFolderFromDropdown(${idx})">
-          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;">📁 ${f.name}</span>
-          <span style="font-size:0.72rem;color:#9cb3d1;flex-shrink:0;">${f.count} • ${f.sizeFormatted}</span>
+          <span class="fdd-name">📁 ${f.name}</span>
+          <span class="fdd-meta">${f.count} files • ${f.sizeFormatted}</span>
         </div>
       `).join('') : empty;
       $('folderDropdownPanel').innerHTML = html;
