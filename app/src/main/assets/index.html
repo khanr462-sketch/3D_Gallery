@@ -1261,6 +1261,13 @@
     .folder-dd-item.active .fdd-name { color: var(--accent); }
     #drawer .folder-dropdown-wrap { position: relative; }
     #drawer #trayFolderPanel { position: static !important; top: auto !important; left: auto !important; right: auto !important; transform: none !important; width: 100% !important; }
+    /* v35: folder list sits directly under the folder button, shows about 3 rows, then scrolls */
+    #drawer .drawer-folder-box { display: block !important; }
+    #drawer #trayFolderWrap.folder-dropdown-wrap { display: block !important; position: relative !important; width: 100% !important; }
+    #drawer #trayFolderBtn.folder-dropdown-btn { display: flex !important; width: 100% !important; box-sizing: border-box; }
+    #drawer #trayFolderPanel { display: none; position: static !important; top: auto !important; left: auto !important; right: auto !important; transform: none !important; float: none !important; width: 100% !important; box-sizing: border-box; max-height: 290px !important; overflow-y: auto !important; -webkit-overflow-scrolling: touch; margin-top: 6px; }
+    #drawer #trayFolderPanel.open { display: block !important; }
+    #drawer #trayFolderPanel .folder-dd-item { padding: 8px 10px; }
   </style>
 </head>
 <body>
