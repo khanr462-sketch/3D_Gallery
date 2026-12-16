@@ -1242,6 +1242,13 @@
     .props-row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.08); font-size: 0.88rem; }
     .props-row span:first-child { color: #9cb3d1; flex: 0 0 auto; }
     .props-row span:last-child { text-align: right; word-break: break-all; }
+    /* v31: bottom selection bar becomes a vertical list for the latest selected file */
+    .tray-action-bar { flex-direction: column; align-items: stretch; gap: 6px; width: min(92vw, 380px); max-height: 72vh; overflow-y: auto; padding: 10px; }
+    .tray-action-bar > button, .tray-action-bar .delete-dd-wrap, .tray-action-bar .delete-dd-wrap > button { width: 100%; }
+    .tray-action-bar > button { text-align: left; padding: 11px 12px; }
+    #traySelectedCount { padding: 4px 6px 6px; white-space: normal; word-break: break-all; }
+    #deleteActionDropdown { position: static !important; width: 100% !important; margin-top: 6px; }
+    #trayPropsBtn { text-align: left; }
   </style>
 </head>
 <body>
@@ -2095,8 +2102,11 @@
       const bar = $('trayActionBar');
       if (count > 0) {
         bar.classList.add('visible');
-        $('traySelectedCount').textContent = `${count} selected`;
-        $('trayPropsBtn').style.display = count === 1 ? '' : 'none';
+        const latestIdx = [...state.selectedIndices].pop();
+        const latestItem = state.items[latestIdx];
+        $('traySelectedCount').textContent = `${count} selected` + (latestItem ? ` · latest: ${latestItem.name}` : '');
+        $('trayPropsBtn').textContent = 'ℹ Properties of latest file';
+        $('trayPropsBtn').style.display = '';
       } else {
         bar.classList.remove('visible');
         $('deleteActionDropdown').classList.remove('open');
@@ -3589,9 +3599,11 @@
     const _onScanV9 = window.onDirectStorageScanned;
     window.onDirectStorageScanned = function () {
       _onScanV9();
-      if (!state.trayAutoOpened && !state.activeFolderId && state.folderMeta.length) {
+      if (!state.launchTrayDone && state.folderMeta.length) {
+        state.launchTrayDone = true;
         state.trayAutoOpened = true;
-        selectStorageFolder(state.folderMeta[0], true);
+        const f = state.folderMeta.find(x => x.id === state.activeFolderId) || state.folderMeta[0];
+        selectStorageFolder(f, true);
       }
     };
 
@@ -4091,8 +4103,8 @@
     $('propsCloseBtn').onclick = () => { $('propsOverlay').hidden = true; };
     $('propsOverlay').addEventListener('click', e => { if (e.target === $('propsOverlay')) $('propsOverlay').hidden = true; });
     $('trayPropsBtn').onclick = () => {
-      const first = state.selectedIndices.values().next().value;
-      showProps(state.items[first]);
+      const latest = [...state.selectedIndices].pop();
+      showProps(state.items[latest]);
     };
     $('svInfo').onclick = () => {
       const p = svPlayer();
