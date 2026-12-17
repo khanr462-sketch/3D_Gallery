@@ -1286,6 +1286,19 @@
     .fg-tile .fg-meta { font-size: clamp(0.66rem, 3vw, 0.78rem); color: #9cb3d1; line-height: 1.35; }
     .fg-tile:active { border-color: var(--accent); }
     .fg-empty { grid-column: 1 / -1; color: #9cb3d1; padding: 20px 4px; }
+    /* v39: delete heads-up and feedback */
+    .del-confirm { display: none; position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 95; background: rgba(0,0,0,0.7); align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+    .del-confirm.open { display: flex; }
+    .del-card { width: min(92vw, 380px); background: #0b1324; border: 1px solid #ff5c7a; border-radius: 16px; padding: 16px; color: #eef6ff; box-sizing: border-box; }
+    .del-title { font-size: 1.1rem; font-weight: 800; color: #ff5c7a; margin-bottom: 8px; }
+    .del-note { font-size: 0.85rem; color: #cfe9ff; line-height: 1.45; margin-bottom: 10px; }
+    .del-list { max-height: 140px; overflow-y: auto; font-size: 0.85rem; color: #9cb3d1; background: #050811; border-radius: 10px; padding: 8px 10px; margin-bottom: 14px; word-break: break-all; }
+    .del-list div { padding: 2px 0; }
+    .del-btns { display: flex; gap: 10px; justify-content: flex-end; }
+    .del-btns button { padding: 10px 16px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.45); background: #0b1324; color: #eef6ff; font-weight: 700; }
+    .del-btns button.danger { border-color: #ff5c7a; color: #ff5c7a; }
+    .del-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 96; max-width: 90vw; background: #0b1324; color: #eef6ff; border: 1px solid var(--accent); border-radius: 12px; padding: 10px 14px; font-size: 0.9rem; opacity: 0; pointer-events: none; transition: opacity 0.2s; box-sizing: border-box; }
+    .del-toast.show { opacity: 1; }
   </style>
 </head>
 <body>
@@ -3501,11 +3514,36 @@
       return items.map(i => { try { return b.deleteMedia(i.contentUri, i.path) !== false; } catch (e) { return false; } });
     }
 
-    $('actDeleteBtn').onclick = () => {
-      $('deleteActionDropdown').classList.remove('open');
-      const idxs = Array.from(state.selectedIndices).sort((a, b) => b - a);
-      if (!idxs.length) return;
-      const picked = idxs.map(i => state.items[i]).filter(Boolean);
+    // ----- Delete with a heads-up (v39) -----
+    function askDeleteConfirm(names) {
+      return new Promise(resolve => {
+        $('delConfirmTitle').textContent = names.length === 1 ? 'Delete this file?' : `Delete ${names.length} files?`;
+        const list = $('delConfirmList');
+        list.innerHTML = '';
+        names.slice(0, 5).forEach(n => { const d = document.createElement('div'); d.textContent = '• ' + n; list.appendChild(d); });
+        if (names.length > 5) { const d = document.createElement('div'); d.textContent = `…and ${names.length - 5} more`; list.appendChild(d); }
+        $('delConfirm').classList.add('open');
+        const done = ok => {
+          $('delConfirm').classList.remove('open');
+          $('delConfirmOk').onclick = null;
+          $('delConfirmCancel').onclick = null;
+          resolve(ok);
+        };
+        $('delConfirmOk').onclick = () => done(true);
+        $('delConfirmCancel').onclick = () => done(false);
+      });
+    }
+
+    function showDelToast(msg) {
+      const t = $('delToast');
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(t._h);
+      t._h = setTimeout(() => t.classList.remove('show'), 3500);
+    }
+
+    // Removes picked items from the device (native) and from the screen; keeps the screen in step
+    function removeItems(picked) {
       const isCustom = !!(state.activeFolderId && state.activeFolderId.startsWith('custom_'));
       const results = isCustom ? picked.map(() => true) : deleteMediaBatch(picked);
       const gone = new Set(picked.filter((_, k) => results[k]));
@@ -3521,23 +3559,29 @@
       renderFolderDropdown();
       renderTrayItems();
       renderStage();
+      if (!isCustom) {
+        if (gone.size) {
+          showDelToast(`Deleted ${gone.size} file(s)`);
+          autoScanStorage();
+        } else {
+          showDelToast(`Approve the delete on your phone to remove ${picked.length} file(s)`);
+        }
+      }
+    }
+
+    $('actDeleteBtn').onclick = async () => {
+      $('deleteActionDropdown').classList.remove('open');
+      const picked = Array.from(state.selectedIndices).sort((a, b) => b - a).map(i => state.items[i]).filter(Boolean);
+      if (!picked.length) return;
+      const ok = await askDeleteConfirm(picked.map(it => it.name));
+      if (ok) removeItems(picked);
     };
 
-    function deleteActiveItemNow() {
+    async function deleteActiveItemNow() {
       const item = getCurrentList()[state.index];
       if (!item) return;
-      const isCustom = !!(state.activeFolderId && state.activeFolderId.startsWith('custom_'));
-      if (!isCustom) {
-        if (!window.AndroidDirectStorage) return;
-        if (!deleteMediaBatch([item])[0]) return;
-      }
-      state.items = state.items.filter(it => it !== item);
-      if (state.folderItems) state.folderItems = state.folderItems.filter(it => it !== item);
-      if (isCustom) state.customFolders[state.activeFolderName] = [...state.items];
-      if (state.index >= state.items.length) state.index = Math.max(0, state.items.length - 1);
-      renderFolderDropdown();
-      renderStage();
-      if (!isCustom) autoScanStorage();
+      const ok = await askDeleteConfirm([item.name]);
+      if (ok) removeItems([item]);
     }
     $('deleteBtn').onclick = deleteActiveItemNow;
     $('deleteDrawerBtn').onclick = deleteActiveItemNow;
@@ -4229,5 +4273,18 @@
 
     window.aetheriaBootOK = true;
   </script>
+  <!-- Delete heads-up -->
+  <div id="delConfirm" class="del-confirm">
+    <div class="del-card">
+      <div class="del-title" id="delConfirmTitle">Delete?</div>
+      <div class="del-note">This removes the file from your phone. Android may ask you to approve the delete.</div>
+      <div class="del-list" id="delConfirmList"></div>
+      <div class="del-btns">
+        <button id="delConfirmCancel" type="button">Cancel</button>
+        <button id="delConfirmOk" type="button" class="danger">Delete</button>
+      </div>
+    </div>
+  </div>
+  <div id="delToast" class="del-toast"></div>
 </body>
 </html>
