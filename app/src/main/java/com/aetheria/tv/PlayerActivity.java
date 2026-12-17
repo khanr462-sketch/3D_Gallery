@@ -3,7 +3,10 @@ package com.aetheria.tv;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.PictureInPictureParams;
+import android.Manifest;
+import android.content.ComponentName;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.os.BatteryManager;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
@@ -29,9 +32,9 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
-import androidx.media3.exoplayer.DefaultRenderersFactory;
-import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.AspectRatioFrameLayout;
+import androidx.media3.session.MediaController;
+import androidx.media3.session.SessionToken;
 import androidx.media3.ui.PlayerView;
 import java.util.Locale;
 
@@ -42,7 +45,8 @@ import java.util.Locale;
  *   tap = show or hide controls
  *   🔒 = lock the screen (touch is ignored until 🔒 is tapped again)
  *   ⛶ / ▭ / ⇔ (next to the total time) = Fill / Fit / Stretch, one tap cycles
- *   ⧉ = minimize to a small floating window over other apps (picture-in-picture)
+ *   ⧉ (top right) = minimize: video becomes a small window over other apps; audio keeps playing in the background
+ *   ▶ / ❚❚ (centre) = play or pause
  *   ℹ  = file properties
  * Leaving the app while a video plays also minimizes it; tap the small window to return to full screen.
  */
@@ -66,7 +70,9 @@ public class PlayerActivity extends Activity {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
     };
 
-    private ExoPlayer player;
+    private Player player;
+    private MediaController controller;
+    private TextView centerBtn;
     private PlayerView playerView;
     private TextView hint;
     private TextView lockBtn;
@@ -128,6 +134,15 @@ public class PlayerActivity extends Activity {
         isAudio = getIntent().getBooleanExtra(EXTRA_AUDIO, false);
         audio = (AudioManager) getSystemService(AUDIO_SERVICE);
         maxVol = Math.max(1, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+        // Start at 80% volume and brightness, so no touching is needed for a comfortable level
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(maxVol * 0.8f), 0);
+        WindowManager.LayoutParams startLp = getWindow().getAttributes();
+        startLp.screenBrightness = 0.8f;
+        getWindow().setAttributes(startLp);
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 701);
+        }
 
         FrameLayout root = new FrameLayout(this);
 
@@ -172,16 +187,16 @@ public class PlayerActivity extends Activity {
         });
         root.addView(lockBtn);
 
-        minBtn = makeChip("⧉", Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        minBtn = makeChip("⧉", Gravity.TOP | Gravity.END);
         minBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                enterMiniWindow();
+                minimizeOrBackground();
             }
         });
         root.addView(minBtn);
 
-        infoBtn = makeChip("ℹ", Gravity.TOP | Gravity.END);
+        infoBtn = makeChip("ℹ", Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         infoBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -189,27 +204,59 @@ public class PlayerActivity extends Activity {
             }
         });
         root.addView(infoBtn);
+        // Big centre play / pause, one tap away (shown with the other icons)
+        centerBtn = makeChip("▶", Gravity.CENTER);
+        centerBtn.setTextSize(40);
+        centerBtn.setPadding(44, 22, 44, 22);
+        centerBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (player == null) return;
+                if (player.isPlaying()) player.pause();
+                else player.play();
+            }
+        });
+        root.addView(centerBtn);
         showChips(false);
 
         setContentView(root);
         if (isAudio) {
             // Audio: same controls as video, without the picture-only options
-            minBtn.setVisibility(View.GONE);
             fitBtn.setVisibility(View.GONE);
             rotBtn.setVisibility(View.GONE);
             playerView.setBackgroundColor(0xFF0B1324);
         }
 
-        // Software decoders (FFmpeg) are used automatically when they are added to the build.
-        DefaultRenderersFactory renderers = new DefaultRenderersFactory(this)
-                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-                .setEnableDecoderFallback(true);
-        player = new ExoPlayer.Builder(this, renderers).build();
+        connectToPlaybackService();
+    }
+
+    /** PlaybackService owns the player, so audio keeps playing with the screen off or the app closed. */
+    private void connectToPlaybackService() {
+        SessionToken token = new SessionToken(this, new ComponentName(this, PlaybackService.class));
+        var future = new MediaController.Builder(this, token).buildAsync();
+        future.addListener(() -> {
+            try {
+                controller = future.get();
+                onPlayerReady(controller);
+            } catch (Exception e) {
+                Toast.makeText(this, "Playback could not start", Toast.LENGTH_LONG).show();
+                finish();
+            }
+        }, handler::post);
+    }
+
+    private void onPlayerReady(Player p) {
+        player = p;
         playerView.setPlayer(player);
         player.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_ENDED) savePosition();
+            }
+
+            @Override
+            public void onIsPlayingChanged(boolean isPlaying) {
+                updateCenterButton();
             }
 
             @Override
@@ -219,14 +266,20 @@ public class PlayerActivity extends Activity {
                         Toast.LENGTH_LONG).show();
             }
         });
-        // Resume where the video was left off (minimized, closed, low battery, etc.)
+        // Resume where left off. If the service is already playing this file in the background, carry on.
         resumeFrom = getSharedPreferences(RESUME_PREFS, MODE_PRIVATE).getLong(mediaUri.toString(), 0);
-        player.setMediaItem(MediaItem.fromUri(mediaUri), resumeFrom);
-        player.prepare();
-        player.play();
-        if (resumeFrom > 5000) showHint("⏯ Resumed at " + formatTime(resumeFrom));
+        MediaItem current = player.getCurrentMediaItem();
+        boolean alreadyPlaying = current != null && mediaUri.toString().equals(current.mediaId);
+        if (!alreadyPlaying) {
+            MediaItem item = new MediaItem.Builder().setUri(mediaUri).setMediaId(mediaUri.toString()).build();
+            player.setMediaItem(item, resumeFrom);
+            player.prepare();
+            player.play();
+            if (resumeFrom > 5000) showHint("⏯ Resumed at " + formatTime(resumeFrom));
+        }
         handler.postDelayed(saveTicker, SAVE_EVERY_MS);
         if (isAudio) showHint("🎵 " + queryDisplayName());
+        updateCenterButton();
     }
 
     /** Adds the one-icon Fill / Fit / Stretch toggle right after the total time in the controller. */
@@ -297,6 +350,11 @@ public class PlayerActivity extends Activity {
         lockBtn.setVisibility(v);
         minBtn.setVisibility(v);
         infoBtn.setVisibility(v);
+        if (centerBtn != null) centerBtn.setVisibility(v);
+    }
+
+    private void updateCenterButton() {
+        if (centerBtn != null) centerBtn.setText(player != null && player.isPlaying() ? "❚❚" : "▶");
     }
 
     private TextView makeChip(String text, int gravity) {
@@ -462,6 +520,12 @@ public class PlayerActivity extends Activity {
         }
     }
 
+    /** Corner icon: video goes to a small window; audio just goes to the background and keeps playing. */
+    private void minimizeOrBackground() {
+        if (isAudio) moveTaskToBack(true);
+        else enterMiniWindow();
+    }
+
     /** Minimize to a small window over other apps. Tapping that window returns to full screen. */
     private void enterMiniWindow() {
         if (Build.VERSION.SDK_INT < 26) {
@@ -570,12 +634,12 @@ public class PlayerActivity extends Activity {
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     }
 
-    /** Pause only when the activity is really hidden; a mini window keeps playing. */
+    /** Pause video when the screen is hidden; a mini window keeps playing. Audio keeps playing in the background. */
     @Override
     protected void onStop() {
         super.onStop();
         savePosition();
-        if (player != null) player.pause();
+        if (player != null && !isAudio) player.pause();
     }
 
     @Override
@@ -583,11 +647,13 @@ public class PlayerActivity extends Activity {
         handler.removeCallbacks(hideHint);
         handler.removeCallbacks(saveTicker);
         savePosition();
+        if (isAudio && isFinishing() && player != null) player.stop();   // Back closes audio; Home keeps it playing
         if (playerView != null) playerView.setPlayer(null);
-        if (player != null) {
-            player.release();
-            player = null;
+        if (controller != null) {
+            controller.release();
+            controller = null;
         }
+        player = null;
         super.onDestroy();
     }
 }

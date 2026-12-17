@@ -47,4 +47,5 @@ dependencies {
     // Built-in player (Media3 / ExoPlayer): plays MKV and more than the WebView can
     implementation 'androidx.media3:media3-exoplayer:1.4.1'
     implementation 'androidx.media3:media3-ui:1.4.1'
+    implementation 'androidx.media3:media3-session:1.4.1'
 }
