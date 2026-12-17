@@ -1299,6 +1299,12 @@
     .del-btns button.danger { border-color: #ff5c7a; color: #ff5c7a; }
     .del-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 96; max-width: 90vw; background: #0b1324; color: #eef6ff; border: 1px solid var(--accent); border-radius: 12px; padding: 10px 14px; font-size: 0.9rem; opacity: 0; pointer-events: none; transition: opacity 0.2s; box-sizing: border-box; }
     .del-toast.show { opacity: 1; }
+    /* v40: A-Z / 0-9 quick index on the folder tray */
+    .alpha-index { display: none; position: fixed; right: 2px; top: 50%; transform: translateY(-50%); z-index: 56; flex-direction: column; align-items: center; padding: 4px 2px; border-radius: 10px; background: rgba(5,8,17,0.72); border: 1px solid rgba(var(--accent-rgb),0.35); max-height: 86vh; overflow: hidden; }
+    #folderTrayOverlay.open .alpha-index { display: flex; }
+    .alpha-index button { width: 22px; height: 15px; padding: 0; border: 0; background: transparent; color: var(--accent); font-size: 10px; font-weight: 800; line-height: 15px; }
+    .alpha-index button.dim { color: #3c4f6b; }
+    .alpha-index button:active { background: rgba(var(--accent-rgb),0.25); border-radius: 4px; }
   </style>
 </head>
 <body>
@@ -1431,6 +1437,7 @@
       <div id="peopleStrip"></div>
     </div>
     <div class="tray-scroll-grid" id="trayScrollGrid"></div>
+    <div class="alpha-index" id="alphaIndex" aria-label="Jump to name"></div>
 
     <!-- Floating Action Bar shown when 1 or multiple items are selected -->
     <div class="tray-action-bar" id="trayActionBar">
@@ -2624,6 +2631,33 @@
       }, { threshold: 0.6 });
     }
 
+    // ----- Quick jump: 0-9 and A-Z (v40) -----
+    const ALPHA_KEYS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+    function alphaKeyOf(name) {
+      const c = String(name || '').trim().charAt(0).toUpperCase();
+      return /[0-9A-Z]/.test(c) ? c : '';
+    }
+    function renderAlphaIndex() {
+      const box = $('alphaIndex');
+      if (!box) return;
+      const present = new Set((state.items || []).map(it => alphaKeyOf(it.name)));
+      box.innerHTML = '';
+      ALPHA_KEYS.forEach(k => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = k;
+        if (!present.has(k)) b.classList.add('dim');
+        b.onclick = () => jumpToLetter(k);
+        box.appendChild(b);
+      });
+    }
+    function jumpToLetter(k) {
+      const i = (state.items || []).findIndex(it => alphaKeyOf(it.name) === k);
+      if (i < 0) { showDelToast(`No file starts with "${k}"`); return; }
+      const cell = $('trayScrollGrid').querySelector(`[data-idx="${i}"]`);
+      if (cell) cell.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+
     function renderTrayItems() {
       state.items = sortItems(state.items || []);
       const grid = $('trayScrollGrid');
@@ -2640,6 +2674,7 @@
         const cell = document.createElement('div');
         const isSel = state.selectedIndices.has(idx);
         cell.className = 'tray-cell' + (isSel ? ' selected' : '');
+        cell.dataset.idx = idx;
         cell.style.setProperty('--i', Math.min(idx, 14));
 
         const inner = document.createElement('div');
@@ -2789,6 +2824,7 @@
 
         grid.appendChild(cell);
       });
+      renderAlphaIndex();
     }
 
     // ======================================================================
@@ -3503,13 +3539,15 @@
       const b = window.AndroidDirectStorage;
       if (!b) return items.map(() => false);
       const payload = JSON.stringify(items.map(i => ({ uri: i.contentUri, path: i.path })));
+      // One batch call = one Android delete prompt for the whole selection.
+      // Per-file calls are only used when the bridge has no batch method (older builds).
       if (typeof b.deleteMediaBatch === 'function') {
         try {
           let r = b.deleteMediaBatch(payload);
           if (typeof r === 'string') r = JSON.parse(r);
           if (Array.isArray(r)) return r.map(x => x !== false);
           return items.map(() => r !== false);
-        } catch (e) { /* fall back to per-item */ }
+        } catch (e) { return items.map(() => false); }
       }
       return items.map(i => { try { return b.deleteMedia(i.contentUri, i.path) !== false; } catch (e) { return false; } });
     }
