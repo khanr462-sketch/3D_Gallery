@@ -49,6 +49,7 @@ import java.util.Locale;
 public class PlayerActivity extends Activity {
 
     public static final String EXTRA_URI = "uri";
+    public static final String EXTRA_AUDIO = "audio";
 
     private static final int[] FIT_MODES = {
             AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
@@ -97,6 +98,7 @@ public class PlayerActivity extends Activity {
     private AudioManager audio;
     private Uri mediaUri;
     private boolean locked = false;
+    private boolean isAudio = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideHint = new Runnable() {
         @Override
@@ -123,6 +125,7 @@ public class PlayerActivity extends Activity {
             return;
         }
         mediaUri = Uri.parse(uriStr);
+        isAudio = getIntent().getBooleanExtra(EXTRA_AUDIO, false);
         audio = (AudioManager) getSystemService(AUDIO_SERVICE);
         maxVol = Math.max(1, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
 
@@ -189,6 +192,13 @@ public class PlayerActivity extends Activity {
         showChips(false);
 
         setContentView(root);
+        if (isAudio) {
+            // Audio: same controls as video, without the picture-only options
+            minBtn.setVisibility(View.GONE);
+            fitBtn.setVisibility(View.GONE);
+            rotBtn.setVisibility(View.GONE);
+            playerView.setBackgroundColor(0xFF0B1324);
+        }
 
         // Software decoders (FFmpeg) are used automatically when they are added to the build.
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(this)
@@ -216,6 +226,7 @@ public class PlayerActivity extends Activity {
         player.play();
         if (resumeFrom > 5000) showHint("⏯ Resumed at " + formatTime(resumeFrom));
         handler.postDelayed(saveTicker, SAVE_EVERY_MS);
+        if (isAudio) showHint("🎵 " + queryDisplayName());
     }
 
     /** Adds the one-icon Fill / Fit / Stretch toggle right after the total time in the controller. */
@@ -480,7 +491,7 @@ public class PlayerActivity extends Activity {
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
         savePosition();
-        if (player != null && player.isPlaying()) enterMiniWindow();
+        if (!isAudio && player != null && player.isPlaying()) enterMiniWindow();
     }
 
     @Override
@@ -495,6 +506,17 @@ public class PlayerActivity extends Activity {
             locked = false;
             lockBtn.setText("🔓");
         }
+    }
+
+    private String queryDisplayName() {
+        try (Cursor c = getContentResolver().query(mediaUri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (ni >= 0 && !c.isNull(ni)) return c.getString(ni);
+            }
+        } catch (Exception ignored) {
+        }
+        return "Audio";
     }
 
     private void showProperties() {

@@ -520,6 +520,12 @@
       background: #0d172c;
     }
 
+    .tray-cell-inner.audio-tile {
+      background: linear-gradient(135deg, #1e293b, #0f172a);
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    }
+    .audio-glyph { font-size: 34px; line-height: 1; }
+    .audio-ext { font-size: 12px; letter-spacing: 1px; color: #cbd5e1; font-weight: 700; }
     .tray-cell-inner img,
     .tray-cell-inner video {
       width: 100%;
@@ -2034,8 +2040,8 @@
         contentUri: raw.contentUri || raw.url || '',
         url: raw.url || raw.contentUri || '',
         thumb: raw.thumb || raw.url || '',
-        type: raw.isVideo ? 'video' : 'image',
-        mime: raw.mime || (raw.isVideo ? 'video/mp4' : 'image/jpeg'),
+        type: raw.isAudio ? 'audio' : (raw.isVideo ? 'video' : 'image'),
+        mime: raw.mime || (raw.isAudio ? 'audio/mpeg' : (raw.isVideo ? 'video/mp4' : 'image/jpeg')),
         sizeFormatted: raw.sizeFormatted || '',
         sizeBytes: typeof raw.sizeBytes === 'number' ? raw.sizeBytes : 0,
         dateMs: raw.dateMs || 0,
@@ -2680,7 +2686,12 @@
         const inner = document.createElement('div');
         inner.className = 'tray-cell-inner';
 
-        if (item.type === 'video') {
+        if (item.type === 'audio') {
+          inner.classList.add('audio-tile');
+          const ext0 = itemExt(item);
+          inner.innerHTML = '<span class="audio-glyph">🎵</span><span class="audio-ext"></span>';
+          inner.querySelector('.audio-ext').textContent = (ext0 || 'audio').toUpperCase();
+        } else if (item.type === 'video') {
           const vid = document.createElement('video');
           vid.poster = item.thumb || '';
           vid.preload = 'metadata';
@@ -2737,7 +2748,7 @@
         meta.innerHTML = '<div class="tm-name"></div><div class="tm-sub"></div><div class="tm-type"></div>';
         meta.querySelector('.tm-name').textContent = item.name || 'Media';
         meta.querySelector('.tm-sub').textContent = [fmtDateTime(item.dateMs), item.sizeFormatted || ''].filter(Boolean).join('  ·  ');
-        meta.querySelector('.tm-type').textContent = (ext ? ext.toUpperCase() : (item.type || 'file')) + '  ·  ' + (item.type === 'video' ? 'Video' : 'Photo');
+        meta.querySelector('.tm-type').textContent = (ext ? ext.toUpperCase() : (item.type || 'file')) + '  ·  ' + (item.type === 'audio' ? 'Audio' : item.type === 'video' ? 'Video' : 'Photo');
         cell.appendChild(meta);
 
         // Single click vs Double click handler (Requirement 1 & 2)
@@ -2753,14 +2764,16 @@
             // DOUBLE CLICK detected!
             clearTimeout(clickTimer);
             clickTimer = null;
-            if (item.type === 'video') {
+            if (item.type === 'audio') {
+              playExternal(item);
+            } else if (item.type === 'video') {
               // Double click video -> open fullscreen with sound
               const inlineVid = inner.querySelector('video');
               if (inlineVid) inlineVid.pause();
               openVideoWithSound(item);
             } else {
               // Double click image -> view image on stage in selected menu mode
-              state.index = idx;
+              state.index = Math.max(0, getCurrentList().indexOf(item));
               closeFolderToStage();
               renderStage();
             }
@@ -2768,7 +2781,7 @@
             clickTimer = setTimeout(() => {
               clickTimer = null;
               // SINGLE CLICK detected!
-              if (needsExternalPlayer(item)) {
+              if (item.type === 'audio' || needsExternalPlayer(item)) {
                 playExternal(item);
               } else if (item.type === 'video') {
                 // Single click video -> play/pause inline inside the tray tile
@@ -2966,7 +2979,7 @@
     }
 
     function getCurrentList() {
-      return state.items || [];
+      return (state.items || []).filter(it => it.type !== 'audio');
     }
 
     function pickAnimationClass() {
@@ -4276,7 +4289,7 @@
       if (!item) return;
       const rows = [
         ['Name', item.name || '—'],
-        ['Type', (itemExt(item) ? itemExt(item).toUpperCase() : '—') + ' · ' + (item.type === 'video' ? 'Video' : 'Photo')],
+        ['Type', (itemExt(item) ? itemExt(item).toUpperCase() : '—') + ' · ' + (item.type === 'audio' ? 'Audio' : item.type === 'video' ? 'Video' : 'Photo')],
         ['Size', (item.sizeFormatted || '—') + (item.sizeBytes ? ' (' + item.sizeBytes.toLocaleString() + ' bytes)' : '')],
         ['Date & time', fmtDateTime(item.dateMs) || '—'],
         ['Folder', item.folderName || '—'],

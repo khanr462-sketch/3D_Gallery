@@ -185,13 +185,13 @@ public static class StorageBridge {
 
     static class Item {
         String id, name, path, uri, mime, bucketId, bucketName;
-        boolean isVideo;
+        boolean isVideo, isAudio;
         long size, dateAdded;
     }
 
     static String[] requiredPermissions() {
         if (Build.VERSION.SDK_INT >= 33) {
-            return new String[]{Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO};
+            return new String[]{Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO};
         }
         return new String[]{Manifest.permission.READ_EXTERNAL_STORAGE};
     }
@@ -447,6 +447,10 @@ public static class StorageBridge {
         activity.runOnUiThread(() -> {
             Intent i = new Intent(activity, PlayerActivity.class);
             i.putExtra(PlayerActivity.EXTRA_URI, uri);
+            String mime = null;
+            try { mime = activity.getContentResolver().getType(Uri.parse(uri)); } catch (Exception ignored) { }
+            boolean audio = (mime != null && mime.startsWith("audio/")) || uri.contains("/audio/");
+            i.putExtra(PlayerActivity.EXTRA_AUDIO, audio);
             activity.startActivity(i);
         });
     }
@@ -563,8 +567,61 @@ public static class StorageBridge {
         List<Item> out = new ArrayList<>();
         out.addAll(query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false, bucketId));
         out.addAll(query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, bucketId));
+        out.addAll(queryAudio(bucketId));
         Collections.sort(out, (a, b) -> Long.compare(b.dateAdded, a.dateAdded));
         return out;
+    }
+
+    /** Audio files (MP3, M4A, etc.). Folders for audio are the folder the file sits in. */
+    private List<Item> queryAudio(String bucketId) {
+        List<Item> out = new ArrayList<>();
+        String[] proj = {
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.DATA,
+                MediaStore.MediaColumns.MIME_TYPE,
+                MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.DATE_ADDED
+        };
+        ContentResolver cr = activity.getContentResolver();
+        try (Cursor c = cr.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj, null, null,
+                MediaStore.MediaColumns.DATE_ADDED + " DESC")) {
+            if (c == null) return out;
+            while (c.moveToNext()) {
+                long id = c.getLong(0);
+                String path = c.getString(2);
+                String dir = parentDir(path);
+                String key = "aud:" + dir;
+                if (bucketId != null && !bucketId.equals(key)) continue;
+                Item it = new Item();
+                it.id = String.valueOf(id);
+                it.name = c.getString(1);
+                it.path = path;
+                it.mime = c.getString(3);
+                it.size = c.getLong(4);
+                it.bucketId = key;
+                it.bucketName = dirName(dir);
+                it.dateAdded = c.getLong(5);
+                it.isAudio = true;
+                it.uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString();
+                out.add(it);
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+        return out;
+    }
+
+    static String parentDir(String path) {
+        if (path == null) return "";
+        int i = path.lastIndexOf('/');
+        return i > 0 ? path.substring(0, i) : "";
+    }
+
+    static String dirName(String dir) {
+        int i = dir.lastIndexOf('/');
+        String n = i >= 0 ? dir.substring(i + 1) : dir;
+        return n.isEmpty() ? "Storage" : n;
     }
 
     private List<Item> query(Uri collection, boolean isVideo, String bucketId) {
@@ -621,7 +678,8 @@ public static class StorageBridge {
         o.put("url", it.uri);
         o.put("thumb", it.uri);
         o.put("isVideo", it.isVideo);
-        o.put("mime", it.mime == null ? (it.isVideo ? "video/mp4" : "image/jpeg") : it.mime);
+        o.put("isAudio", it.isAudio);
+        o.put("mime", it.mime == null ? (it.isAudio ? "audio/mpeg" : it.isVideo ? "video/mp4" : "image/jpeg") : it.mime);
         o.put("sizeFormatted", formatSize(it.size));
         o.put("sizeBytes", it.size);
         o.put("dateMs", it.dateAdded * 1000L);
