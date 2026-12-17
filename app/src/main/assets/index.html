@@ -1205,6 +1205,10 @@
     .sort-right { flex: 0 0 auto; margin-left: auto; }
     .sort-right #traySortPanel { left: auto; right: 0; }
     .tray-layout-btn { padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.35); background: #0b1324; color: #cfe9ff; font-size: 0.85rem; }
+    .tray-filter-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 10px; }
+    .tray-filter-row button { padding: 6px 10px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.35); background: #0b1324; color: #cfe9ff; font-size: 0.8rem; white-space: nowrap; }
+    .tray-filter-row button.active { border-color: var(--accent); background: rgba(var(--accent-rgb),0.25); color: #fff; font-weight: 700; }
+    .tray-filter-sep { width: 1px; height: 22px; background: rgba(var(--accent-rgb),0.35); margin: 0 2px; }
     .tray-layout-btn.active { border-color: var(--accent); background: rgba(var(--accent-rgb),0.25); color: #fff; font-weight: 700; }
     .tray-meta { display: none; }
     .tray-layout-detail .tray-scroll-grid { grid-template-columns: 1fr; gap: 8px; }
@@ -1285,10 +1289,10 @@
     .fg-tools { display: flex; gap: 8px; margin-bottom: 12px; }
     .fg-tools input { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(var(--accent-rgb),0.4); background: #0b1324; color: #eef6ff; font-size: 0.95rem; box-sizing: border-box; }
     .fg-tools button { padding: 0 12px; border-radius: 12px; border: 1px solid rgba(var(--accent-rgb),0.45); background: #0b1324; color: var(--accent); font-weight: 700; white-space: nowrap; }
-    .fg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(44vw, 210px), 1fr)); gap: 12px; }
-    .fg-tile { min-width: 0; aspect-ratio: 1 / 1; border-radius: 14px; border: 1px solid rgba(var(--accent-rgb),0.45); background: #0b1324; padding: 10px; display: flex; flex-direction: column; justify-content: space-between; text-align: left; color: #eef6ff; box-sizing: border-box; box-shadow: 0 0 14px rgba(var(--accent-rgb),0.12); overflow: hidden; }
+    .fg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(42vw, 185px), 1fr)); gap: 12px; align-items: start; }
+    .fg-tile { min-width: 0; min-height: 124px; border-radius: 14px; border: 1px solid rgba(var(--accent-rgb),0.45); background: #0b1324; padding: 10px; display: flex; flex-direction: column; justify-content: space-between; text-align: left; color: #eef6ff; box-sizing: border-box; box-shadow: 0 0 14px rgba(var(--accent-rgb),0.12); overflow: hidden; }
     .fg-tile .fg-icon { font-size: clamp(1.4rem, 6vw, 2rem); }
-    .fg-tile .fg-name { font-weight: 700; font-size: clamp(0.8rem, 3.6vw, 0.98rem); line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
+    .fg-tile .fg-name { font-weight: 700; font-size: clamp(0.8rem, 3.6vw, 0.98rem); line-height: 1.25; white-space: normal; overflow-wrap: anywhere; word-break: normal; margin: 8px 0 10px; }
     .fg-tile .fg-meta { font-size: clamp(0.66rem, 3vw, 0.78rem); color: #9cb3d1; line-height: 1.35; }
     .fg-tile:active { border-color: var(--accent); }
     .fg-empty { grid-column: 1 / -1; color: #9cb3d1; padding: 20px 4px; }
@@ -1433,6 +1437,16 @@
         </div>
       </div>
       <button id="traySelectToggleBtn" type="button" style="display:none;"></button>
+    </div>
+
+    <div class="tray-filter-row" id="trayFilterRow">
+      <button class="tray-layout-btn active" data-tlayout="grid" type="button">▦ Grid</button>
+      <button class="tray-layout-btn" data-tlayout="detail" type="button">☰ Details</button>
+      <span class="tray-filter-sep"></span>
+      <button class="tray-type-btn active" data-ttype="all" type="button">All</button>
+      <button class="tray-type-btn" data-ttype="image" type="button">Photos</button>
+      <button class="tray-type-btn" data-ttype="video" type="button">Videos</button>
+      <button class="tray-type-btn" data-ttype="audio" type="button">Audio</button>
     </div>
 
     <div class="people-bar" id="peopleBar">
@@ -2584,8 +2598,7 @@
     // Tray layout: Grid or Detailed (name, date & time, size, type)
     document.querySelectorAll('.tray-layout-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        document.querySelectorAll('.tray-layout-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
+        document.querySelectorAll('.tray-layout-btn').forEach(b => b.classList.toggle('active', b.dataset.tlayout === btn.dataset.tlayout));
         $('folderTrayOverlay').classList.toggle('tray-layout-detail', btn.dataset.tlayout === 'detail');
         try { localStorage.setItem('aeth-tray-layout', btn.dataset.tlayout); } catch (e) {}
       });
@@ -2664,6 +2677,16 @@
       if (cell) cell.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }
 
+    state.trayType = 'all';
+    function trayTypeOk(item) { return state.trayType === 'all' || item.type === state.trayType; }
+    document.querySelectorAll('.tray-type-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.trayType = btn.dataset.ttype;
+        document.querySelectorAll('.tray-type-btn').forEach(b => b.classList.toggle('active', b === btn));
+        renderTrayItems();
+      });
+    });
+
     function renderTrayItems() {
       state.items = sortItems(state.items || []);
       const grid = $('trayScrollGrid');
@@ -2677,6 +2700,7 @@
       }
 
       state.items.forEach((item, idx) => {
+        if (!trayTypeOk(item)) return;
         const cell = document.createElement('div');
         const isSel = state.selectedIndices.has(idx);
         cell.className = 'tray-cell' + (isSel ? ' selected' : '');
@@ -4249,6 +4273,7 @@
         btn.type = 'button';
         btn.innerHTML = '<span class="fg-icon">📁</span><span class="fg-name"></span><span class="fg-meta"></span>';
         btn.querySelector('.fg-name').textContent = f.name;
+        btn.title = f.name;
         btn.querySelector('.fg-meta').innerHTML = f.count + ' files<br>' + (f.sizeFormatted || '');
         btn.onclick = () => {
           $('folderGridOverlay').classList.remove('open');
