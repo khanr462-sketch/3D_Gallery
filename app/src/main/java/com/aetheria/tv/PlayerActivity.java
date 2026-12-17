@@ -36,12 +36,15 @@ import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.session.MediaController;
 import androidx.media3.session.SessionToken;
 import androidx.media3.ui.PlayerView;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
  * Built-in video player (Media3 / ExoPlayer) for formats the WebView cannot play, such as MKV.
  *   swipe left/right  = back / forward 30 s (a longer swipe = 1 min)
- *   swipe up/down, left half  = brightness; right half = volume
+ *   swipe up/down from the left or right edge, or the bottom strip = brightness (left) / volume (right)
+ *   ⏭ / 🔁 / 🔂 (next to the total time) = auto next, loop this folder, loop this file
  *   tap = show or hide controls
  *   🔒 = lock the screen (touch is ignored until 🔒 is tapped again)
  *   ⛶ / ▭ / ⇔ (next to the total time) = Fill / Fit / Stretch, one tap cycles
@@ -54,6 +57,11 @@ public class PlayerActivity extends Activity {
 
     public static final String EXTRA_URI = "uri";
     public static final String EXTRA_AUDIO = "audio";
+    public static final String EXTRA_URIS = "uris";
+    public static final String EXTRA_INDEX = "index";
+    private static final String[] REPEAT_ICONS = {"⏭", "🔁", "🔂"};
+    private static final String[] REPEAT_NAMES = {"Auto next: plays the next file", "Loop: repeats this folder", "Loop: repeats this file"};
+    private static final int[] REPEAT_MODES = {Player.REPEAT_MODE_OFF, Player.REPEAT_MODE_ALL, Player.REPEAT_MODE_ONE};
 
     private static final int[] FIT_MODES = {
             AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
@@ -82,6 +90,10 @@ public class PlayerActivity extends Activity {
     private int fitIndex = 0;
     private TextView rotBtn;
     private int rotIdx = 0;
+    private TextView repeatBtn;
+    private int repeatIdx = 0;
+    private String[] playlist;
+    private int playIndex = 0;
     private boolean inPip = false;
     private static final String RESUME_PREFS = "aeth-resume";
     private static final long SAVE_EVERY_MS = 5000;
@@ -116,7 +128,8 @@ public class PlayerActivity extends Activity {
     // gesture state
     private float downX, downY, startBright, startVol;
     private int maxVol = 1;
-    private boolean moved, leftSide;
+    private boolean moved;
+    private int zone; // 1 = brightness, 2 = volume, 0 = none
     private String mode;
 
     @Override
@@ -125,13 +138,19 @@ public class PlayerActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideSystemBars();
 
+        playlist = getIntent().getStringArrayExtra(EXTRA_URIS);
+        playIndex = getIntent().getIntExtra(EXTRA_INDEX, 0);
         String uriStr = getIntent().getStringExtra(EXTRA_URI);
+        if (playlist != null && playlist.length > 0) {
+            playIndex = Math.max(0, Math.min(playIndex, playlist.length - 1));
+            uriStr = playlist[playIndex];
+        }
         if (uriStr == null || uriStr.isEmpty()) {
             finish();
             return;
         }
         mediaUri = Uri.parse(uriStr);
-        isAudio = getIntent().getBooleanExtra(EXTRA_AUDIO, false);
+        isAudio = getIntent().getBooleanExtra(EXTRA_AUDIO, false) || looksLikeAudio(mediaUri);
         audio = (AudioManager) getSystemService(AUDIO_SERVICE);
         maxVol = Math.max(1, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
         // Start at 80% volume and brightness, so no touching is needed for a comfortable level
@@ -160,6 +179,7 @@ public class PlayerActivity extends Activity {
         });
         addFitButtonNextToTotalTime();
         addRotateButtonNextToTotalTime();
+        addRepeatButtonNextToTotalTime();
         playerView.setControllerVisibilityListener(new PlayerView.ControllerVisibilityListener() {
             @Override
             public void onVisibilityChanged(int visibility) {
@@ -248,6 +268,7 @@ public class PlayerActivity extends Activity {
     private void onPlayerReady(Player p) {
         player = p;
         playerView.setPlayer(player);
+        applyRepeatMode();
         player.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int state) {
@@ -271,8 +292,13 @@ public class PlayerActivity extends Activity {
         MediaItem current = player.getCurrentMediaItem();
         boolean alreadyPlaying = current != null && mediaUri.toString().equals(current.mediaId);
         if (!alreadyPlaying) {
-            MediaItem item = new MediaItem.Builder().setUri(mediaUri).setMediaId(mediaUri.toString()).build();
-            player.setMediaItem(item, resumeFrom);
+            List<MediaItem> items = new ArrayList<>();
+            if (playlist != null) {
+                for (String u : playlist) items.add(buildItem(u));
+            } else {
+                items.add(buildItem(mediaUri.toString()));
+            }
+            player.setMediaItems(items, playlist != null ? playIndex : 0, resumeFrom);
             player.prepare();
             player.play();
             if (resumeFrom > 5000) showHint("⏯ Resumed at " + formatTime(resumeFrom));
@@ -330,6 +356,55 @@ public class PlayerActivity extends Activity {
         }
     }
 
+    /** Auto next (plays on through the folder), loop the folder, or loop this file. Remembered between opens. */
+    private void addRepeatButtonNextToTotalTime() {
+        repeatIdx = getSharedPreferences(RESUME_PREFS, MODE_PRIVATE).getInt("repeat-mode", 0) % REPEAT_ICONS.length;
+        repeatBtn = new TextView(this);
+        repeatBtn.setText(REPEAT_ICONS[repeatIdx]);
+        repeatBtn.setTextSize(20);
+        repeatBtn.setTextColor(0xFFFFFFFF);
+        repeatBtn.setGravity(Gravity.CENTER);
+        repeatBtn.setPadding(18, 6, 18, 6);
+        repeatBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                repeatIdx = (repeatIdx + 1) % REPEAT_ICONS.length;
+                getSharedPreferences(RESUME_PREFS, MODE_PRIVATE).edit().putInt("repeat-mode", repeatIdx).apply();
+                applyRepeatMode();
+                repeatBtn.setText(REPEAT_ICONS[repeatIdx]);
+                showHint(REPEAT_NAMES[repeatIdx]);
+            }
+        });
+        View duration = playerView.findViewById(androidx.media3.ui.R.id.exo_duration);
+        if (duration != null && duration.getParent() instanceof ViewGroup) {
+            ViewGroup parent = (ViewGroup) duration.getParent();
+            parent.addView(repeatBtn, parent.indexOfChild(duration) + 3);
+        }
+    }
+
+    private void applyRepeatMode() {
+        if (player != null) player.setRepeatMode(REPEAT_MODES[repeatIdx]);
+    }
+
+    private static MediaItem buildItem(String uri) {
+        return new MediaItem.Builder().setUri(Uri.parse(uri)).setMediaId(uri).build();
+    }
+
+    private boolean looksLikeAudio(Uri uri) {
+        try {
+            String mime = getContentResolver().getType(uri);
+            if (mime != null && mime.startsWith("audio/")) return true;
+        } catch (Exception ignored) {
+        }
+        return uri.toString().contains("/audio/");
+    }
+
+    /** The file that is playing now (auto next moves it on). */
+    private String currentId() {
+        MediaItem cur = player != null ? player.getCurrentMediaItem() : null;
+        return cur != null && cur.mediaId != null && !cur.mediaId.isEmpty() ? cur.mediaId : mediaUri.toString();
+    }
+
     /** Portrait: Fit so the whole picture shows. Landscape: Fill. The fit icon can still change it. */
     private void applyAutoFit(boolean portrait, boolean announce) {
         fitIndex = portrait ? 1 : 0;
@@ -383,8 +458,8 @@ public class PlayerActivity extends Activity {
             long dur = player.getDuration();
             long pos = player.getCurrentPosition();
             SharedPreferences.Editor ed = getSharedPreferences(RESUME_PREFS, MODE_PRIVATE).edit();
-            if (dur > 0 && pos >= dur - 5000) ed.remove(mediaUri.toString());
-            else if (pos > 5000) ed.putLong(mediaUri.toString(), pos);
+            if (dur > 0 && pos >= dur - 5000) ed.remove(currentId());
+            else if (pos > 5000) ed.putLong(currentId(), pos);
             ed.apply();
         } catch (Exception ignored) {
         }
@@ -432,7 +507,7 @@ public class PlayerActivity extends Activity {
                 downY = e.getY();
                 moved = false;
                 mode = null;
-                leftSide = downX < w / 2f;
+                zone = gestureZone(downX, downY, w, h);
                 WindowManager.LayoutParams lp = getWindow().getAttributes();
                 startBright = lp.screenBrightness >= 0 ? lp.screenBrightness
                         : clampf(readSystemBrightness(), 0.01f, 1f);
@@ -448,12 +523,12 @@ public class PlayerActivity extends Activity {
                 if (mode == null) mode = Math.abs(dy) > Math.abs(dx) ? "vert" : "horiz";
                 if ("vert".equals(mode)) {
                     float delta = (downY - e.getY()) / (h * 0.6f);   // swipe up = more
-                    if (leftSide) {
+                    if (zone == 1) {
                         WindowManager.LayoutParams lp = getWindow().getAttributes();
                         lp.screenBrightness = clampf(startBright + delta, 0.01f, 1f);
                         getWindow().setAttributes(lp);
                         showHint("☀ Brightness " + Math.round(lp.screenBrightness * 100) + "%");
-                    } else {
+                    } else if (zone == 2) {
                         int v = Math.round(clampf(startVol + delta * maxVol, 0, maxVol));
                         audio.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0);
                         showHint("🔊 Volume " + Math.round(v * 100f / maxVol) + "%");
@@ -484,6 +559,15 @@ public class PlayerActivity extends Activity {
             default:
                 return true;
         }
+    }
+
+    /** Vertical swipes count only from the left or right edge, or from the bottom strip (left = brightness, right = volume). */
+    private int gestureZone(float x, float y, float w, float h) {
+        float edge = getResources().getDisplayMetrics().density * 48f;
+        boolean bottom = y > h * 0.7f;
+        if (x < edge || (bottom && x < w / 2f)) return 1;
+        if (x > w - edge || (bottom && x >= w / 2f)) return 2;
+        return 0;
     }
 
     private float readSystemBrightness() {

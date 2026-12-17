@@ -2298,7 +2298,15 @@
     function playExternal(item) {
       const uri = item.contentUri || item.url;
       try {
-        if (window.AndroidDirectStorage && typeof AndroidDirectStorage.playBuiltIn === 'function') {
+        // Playlist = the other files of the same kind in this folder, so auto next and loop work
+        const isAud = item.type === 'audio';
+        const kin = (state.items || []).filter(it => isAud ? it.type === 'audio' : it.type === 'video');
+        let idx = kin.indexOf(item);
+        if (idx < 0) { kin.length = 0; kin.push(item); idx = 0; }
+        const uris = kin.map(it => it.contentUri || it.url);
+        if (window.AndroidDirectStorage && typeof AndroidDirectStorage.playList === 'function') {
+          AndroidDirectStorage.playList(JSON.stringify(uris), idx, isAud);   // Media3 player with playlist
+        } else if (window.AndroidDirectStorage && typeof AndroidDirectStorage.playBuiltIn === 'function') {
           AndroidDirectStorage.playBuiltIn(uri);            // Media3 built-in player
         } else if (window.AndroidDirectStorage && typeof AndroidDirectStorage.openVideoExternal === 'function') {
           AndroidDirectStorage.openVideoExternal(uri, item.path, item.mime);

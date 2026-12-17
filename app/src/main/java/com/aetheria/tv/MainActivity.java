@@ -455,6 +455,25 @@ public static class StorageBridge {
         });
     }
 
+    /** Plays a folder's files in the built-in player: auto next and loop work across them. */
+    @JavascriptInterface
+    public void playList(final String urisJson, final int index, final boolean audio) {
+        activity.runOnUiThread(() -> {
+            try {
+                org.json.JSONArray arr = new org.json.JSONArray(urisJson);
+                String[] uris = new String[arr.length()];
+                for (int k = 0; k < uris.length; k++) uris[k] = arr.getString(k);
+                if (uris.length == 0) return;
+                Intent i = new Intent(activity, PlayerActivity.class);
+                i.putExtra(PlayerActivity.EXTRA_URIS, uris);
+                i.putExtra(PlayerActivity.EXTRA_INDEX, Math.max(0, Math.min(index, uris.length - 1)));
+                i.putExtra(PlayerActivity.EXTRA_AUDIO, audio);
+                activity.startActivity(i);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
     /** Fallback for very large videos: hand the file to the phone's own video app. */
     @JavascriptInterface
     public void openVideoExternal(final String uri, String path, final String mime) {
