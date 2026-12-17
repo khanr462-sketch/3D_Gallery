@@ -1289,11 +1289,14 @@
     .fg-tools { display: flex; gap: 8px; margin-bottom: 12px; }
     .fg-tools input { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(var(--accent-rgb),0.4); background: #0b1324; color: #eef6ff; font-size: 0.95rem; box-sizing: border-box; }
     .fg-tools button { padding: 0 12px; border-radius: 12px; border: 1px solid rgba(var(--accent-rgb),0.45); background: #0b1324; color: var(--accent); font-weight: 700; white-space: nowrap; }
-    .fg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(42vw, 185px), 1fr)); gap: 12px; align-items: start; }
-    .fg-tile { min-width: 0; min-height: 124px; border-radius: 14px; border: 1px solid rgba(var(--accent-rgb),0.45); background: #0b1324; padding: 10px; display: flex; flex-direction: column; justify-content: space-between; text-align: left; color: #eef6ff; box-sizing: border-box; box-shadow: 0 0 14px rgba(var(--accent-rgb),0.12); overflow: hidden; }
-    .fg-tile .fg-icon { font-size: clamp(1.4rem, 6vw, 2rem); }
-    .fg-tile .fg-name { font-weight: 700; font-size: clamp(0.8rem, 3.6vw, 0.98rem); line-height: 1.25; white-space: normal; overflow-wrap: anywhere; word-break: normal; margin: 8px 0 10px; }
-    .fg-tile .fg-meta { font-size: clamp(0.66rem, 3vw, 0.78rem); color: #9cb3d1; line-height: 1.35; }
+    #folderGridOverlay { --fg-min: 132px; --fg-gap: 8px; --fg-pad: 8px; --fg-icon: 1.2rem; --fg-name: 0.82rem; --fg-meta: 0.66rem; }
+    #folderGridOverlay.fg-size-s { --fg-min: 104px; --fg-gap: 6px; --fg-pad: 6px; --fg-icon: 1rem; --fg-name: 0.72rem; --fg-meta: 0.58rem; }
+    #folderGridOverlay.fg-size-l { --fg-min: 180px; --fg-gap: 12px; --fg-pad: 12px; --fg-icon: 1.6rem; --fg-name: 1rem; --fg-meta: 0.78rem; }
+    .fg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--fg-min), 1fr)); gap: var(--fg-gap); align-items: start; }
+    .fg-tile { min-width: 0; min-height: 0; border-radius: 12px; border: 1px solid rgba(var(--accent-rgb),0.45); background: #0b1324; padding: var(--fg-pad); display: flex; flex-direction: column; justify-content: flex-start; align-items: flex-start; gap: 3px; text-align: left; color: #eef6ff; box-sizing: border-box; box-shadow: 0 0 14px rgba(var(--accent-rgb),0.12); overflow: hidden; }
+    .fg-tile .fg-icon { font-size: var(--fg-icon); line-height: 1; }
+    .fg-tile .fg-name { font-weight: 700; font-size: var(--fg-name); line-height: 1.2; white-space: normal; overflow-wrap: anywhere; text-align: left; width: 100%; }
+    .fg-tile .fg-meta { font-size: var(--fg-meta); color: #9cb3d1; line-height: 1.3; text-align: left; width: 100%; }
     .fg-tile:active { border-color: var(--accent); }
     .fg-empty { grid-column: 1 / -1; color: #9cb3d1; padding: 20px 4px; }
     /* v39: delete heads-up and feedback */
@@ -1501,6 +1504,7 @@
     <div class="fg-tools">
       <input id="fgSearch" type="search" placeholder="Search folder" autocomplete="off">
       <button id="fgSortBtn" type="button">Name ▲</button>
+      <button id="fgSizeBtn" type="button" title="Tile size">Size M</button>
     </div>
     <div class="fg-grid" id="fgGrid"></div>
   </div>
@@ -4274,7 +4278,7 @@
         btn.innerHTML = '<span class="fg-icon">📁</span><span class="fg-name"></span><span class="fg-meta"></span>';
         btn.querySelector('.fg-name').textContent = f.name;
         btn.title = f.name;
-        btn.querySelector('.fg-meta').innerHTML = f.count + ' files<br>' + (f.sizeFormatted || '');
+        btn.querySelector('.fg-meta').innerHTML = f.count + (f.count === 1 ? ' file' : ' files') + '<br>' + (f.sizeFormatted || '');
         btn.onclick = () => {
           $('folderGridOverlay').classList.remove('open');
           selectStorageFolder(f, true);
@@ -4290,6 +4294,22 @@
     }
     $('fgSearch').addEventListener('input', renderFolderSquares);
     $('fgSortBtn').onclick = () => { state.fgSort = (state.fgSort + 1) % FG_SORTS.length; renderFolderSquares(); };
+    // Folder tile size: S / M / L (remembered on this phone)
+    const FG_SIZES = [['s', 'S'], ['m', 'M'], ['l', 'L']];
+    state.fgSize = 1;
+    try { const saved = parseInt(localStorage.getItem('aeth-fg-size'), 10); if (saved >= 0 && saved < 3) state.fgSize = saved; } catch (e) {}
+    function applyFgSize() {
+      const ov = $('folderGridOverlay');
+      ov.classList.remove('fg-size-s', 'fg-size-m', 'fg-size-l');
+      ov.classList.add('fg-size-' + FG_SIZES[state.fgSize][0]);
+      $('fgSizeBtn').textContent = 'Size ' + FG_SIZES[state.fgSize][1];
+    }
+    $('fgSizeBtn').onclick = () => {
+      state.fgSize = (state.fgSize + 1) % FG_SIZES.length;
+      try { localStorage.setItem('aeth-fg-size', String(state.fgSize)); } catch (e) {}
+      applyFgSize();
+    };
+    applyFgSize();
     $('fgMenuBtn').onclick = () => { $('menuBtn').click(); };
     $('fgInfoBtn').onclick = () => { $('trayInfoBtn').click(); };
 
