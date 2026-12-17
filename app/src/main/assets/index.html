@@ -1174,6 +1174,12 @@
     .mem-card.done { opacity: 0.45; }
     /* ===== v21: sort menu ===== */
     .sort-wrap { position: relative; flex: 0 0 auto; }
+    #trayTypeBtn { padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.5); background: #0b1324; color: #e6f7ff; font-size: 0.8rem; white-space: nowrap; }
+    #trayTypePanel { display: none; position: absolute; top: calc(100% + 6px); right: 0; left: auto; z-index: 90; min-width: 140px; padding: 6px; background: #0b1324; border: 1px solid rgba(var(--accent-rgb),0.45); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.6); }
+    #trayTypePanel.open { display: block; }
+    #trayTypePanel .type-opt { display: block; width: 100%; text-align: left; padding: 9px 10px; border: 0; border-radius: 8px; background: transparent; color: #cfe9ff; font-size: 0.9rem; }
+    #trayTypePanel .type-opt.active { background: rgba(var(--accent-rgb),0.25); color: #fff; font-weight: 700; }
+    #folderTrayOverlay .tray-scroll-grid { padding-right: 40px !important; }
     #traySortBtn { padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.5); background: #0b1324; color: #e6f7ff; font-size: 0.8rem; white-space: nowrap; }
     #traySortPanel { display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 90; min-width: 190px; padding: 6px; background: #0b1324; border: 1px solid rgba(var(--accent-rgb),0.45); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.6); }
     #traySortPanel.open { display: block; }
@@ -1423,6 +1429,26 @@
 
       <div class="tray-search-row">
         <input id="traySearch" type="search" placeholder="Search name or person" autocomplete="off">
+      <div class="sort-right">
+        <div class="sort-wrap" id="traySortWrap">
+          <button id="traySortBtn" type="button" title="Sort">⇅ <span id="traySortLabel">Date</span> ▼</button>
+          <div id="traySortPanel">
+            <button type="button" class="sort-opt" data-sort="name">Name <span class="sort-dir"></span></button>
+            <button type="button" class="sort-opt" data-sort="size">Size <span class="sort-dir"></span></button>
+            <button type="button" class="sort-opt" data-sort="date">Date &amp; time <span class="sort-dir"></span></button>
+            <button type="button" class="sort-opt" data-sort="type">File type <span class="sort-dir"></span></button>
+          </div>
+        </div>
+      </div>
+      <div class="sort-wrap" id="trayTypeWrap">
+        <button id="trayTypeBtn" type="button" title="Show">All ▼</button>
+        <div id="trayTypePanel">
+          <button type="button" class="type-opt active" data-ttype="all">All</button>
+          <button type="button" class="type-opt" data-ttype="image">Photos</button>
+          <button type="button" class="type-opt" data-ttype="video">Videos</button>
+          <button type="button" class="type-opt" data-ttype="audio">Audio</button>
+        </div>
+      </div>
       <button id="traySelectToggleBtn" type="button" style="display:none;"></button>
     </div>
 
@@ -1569,24 +1595,7 @@
         <div class="tray-filter-row" id="trayFilterRow">
       <button class="tray-layout-btn active" data-tlayout="grid" type="button">▦ Grid</button>
       <button class="tray-layout-btn" data-tlayout="detail" type="button">☰ Details</button>
-      <span class="tray-filter-sep"></span>
-      <button class="tray-type-btn active" data-ttype="all" type="button">All</button>
-      <button class="tray-type-btn" data-ttype="image" type="button">Photos</button>
-      <button class="tray-type-btn" data-ttype="video" type="button">Videos</button>
-      <button class="tray-type-btn" data-ttype="audio" type="button">Audio</button>
     </div>
-        <div class="field-label">Sort</div>
-        <div class="sort-right">
-        <div class="sort-wrap" id="traySortWrap">
-          <button id="traySortBtn" type="button" title="Sort">⇅ <span id="traySortLabel">Date</span> ▼</button>
-          <div id="traySortPanel">
-            <button type="button" class="sort-opt" data-sort="name">Name <span class="sort-dir"></span></button>
-            <button type="button" class="sort-opt" data-sort="size">Size <span class="sort-dir"></span></button>
-            <button type="button" class="sort-opt" data-sort="date">Date &amp; time <span class="sort-dir"></span></button>
-            <button type="button" class="sort-opt" data-sort="type">File type <span class="sort-dir"></span></button>
-          </div>
-        </div>
-      </div>
         <div class="field-label">Faces</div>
         <button id="peopleScanBtn" type="button">👤 Scan faces</button>
       </div>
@@ -2672,13 +2681,21 @@
 
     state.trayType = 'all';
     function trayTypeOk(item) { return state.trayType === 'all' || item.type === state.trayType; }
-    document.querySelectorAll('.tray-type-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        state.trayType = btn.dataset.ttype;
-        document.querySelectorAll('.tray-type-btn').forEach(b => b.classList.toggle('active', b === btn));
-        renderTrayItems();
-      });
+    const TRAY_TYPE_LABELS = { all: 'All', image: 'Photos', video: 'Videos', audio: 'Audio' };
+    function setTrayType(t) {
+      state.trayType = t;
+      document.querySelectorAll('.type-opt').forEach(b => b.classList.toggle('active', b.dataset.ttype === t));
+      $('trayTypeBtn').textContent = TRAY_TYPE_LABELS[t] + ' ▼';
+      $('trayTypePanel').classList.remove('open');
+      renderTrayItems();
+    }
+    document.querySelectorAll('.type-opt').forEach(btn => {
+      btn.addEventListener('click', () => setTrayType(btn.dataset.ttype));
     });
+    $('trayTypeBtn').onclick = e => { e.stopPropagation(); $('trayTypePanel').classList.toggle('open'); };
+    ['touchstart', 'mousedown'].forEach(ev => document.addEventListener(ev, e => {
+      if (!$('trayTypeWrap').contains(e.target)) $('trayTypePanel').classList.remove('open');
+    }, true));
 
     function renderTrayItems() {
       state.items = sortItems(state.items || []);
