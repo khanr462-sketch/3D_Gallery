@@ -1416,7 +1416,6 @@
         <button id="trayMenuBtn" type="button" title="Menu">☰</button>
         <div style="min-width:0;">
           <div id="trayFolderTitle" style="font-size:0.92rem;font-weight:700;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">📁 Folder</div>
-          <div id="trayFolderSub" style="font-size:0.72rem;color:#9cb3d1;"></div>
         </div>
         <button id="trayInfoBtn" type="button" title="How to use" class="info-btn">i</button>
       </div>
@@ -1424,34 +1423,10 @@
 
       <div class="tray-search-row">
         <input id="traySearch" type="search" placeholder="Search name or person" autocomplete="off">
-      <div class="sort-right">
-        <div class="sort-wrap" id="traySortWrap">
-          <button id="traySortBtn" type="button" title="Sort">⇅ <span id="traySortLabel">Date</span> ▼</button>
-          <div id="traySortPanel">
-            <button type="button" class="sort-opt" data-sort="name">Name <span class="sort-dir"></span></button>
-            <button type="button" class="sort-opt" data-sort="size">Size <span class="sort-dir"></span></button>
-            <button type="button" class="sort-opt" data-sort="date">Date &amp; time <span class="sort-dir"></span></button>
-            <button type="button" class="sort-opt" data-sort="type">File type <span class="sort-dir"></span></button>
-          </div>
-        </div>
-      </div>
       <button id="traySelectToggleBtn" type="button" style="display:none;"></button>
     </div>
 
-    <div class="tray-filter-row" id="trayFilterRow">
-      <button class="tray-layout-btn active" data-tlayout="grid" type="button">▦ Grid</button>
-      <button class="tray-layout-btn" data-tlayout="detail" type="button">☰ Details</button>
-      <span class="tray-filter-sep"></span>
-      <button class="tray-type-btn active" data-ttype="all" type="button">All</button>
-      <button class="tray-type-btn" data-ttype="image" type="button">Photos</button>
-      <button class="tray-type-btn" data-ttype="video" type="button">Videos</button>
-      <button class="tray-type-btn" data-ttype="audio" type="button">Audio</button>
-    </div>
-
     <div class="people-bar" id="peopleBar">
-      <div class="people-row">
-        <button id="peopleScanBtn" type="button">👤 Scan faces</button>
-      </div>
       <div id="peopleStatus"></div>
       <div id="peopleStrip"></div>
     </div>
@@ -1590,11 +1565,30 @@
           <button class="tray-shape-btn" data-tshape="tray-shape-hexagon" type="button">⬢ Hexagon</button>
           <button class="tray-shape-btn" data-tshape="tray-shape-star" type="button">★ Star</button>
         </div>
-        <div class="field-label">Layout</div>
-        <div class="tray-view-row">
-          <button class="tray-layout-btn active" data-tlayout="grid" type="button">▦ Grid</button>
-          <button class="tray-layout-btn" data-tlayout="detail" type="button">☰ Detailed</button>
+        <div class="field-label">Show</div>
+        <div class="tray-filter-row" id="trayFilterRow">
+      <button class="tray-layout-btn active" data-tlayout="grid" type="button">▦ Grid</button>
+      <button class="tray-layout-btn" data-tlayout="detail" type="button">☰ Details</button>
+      <span class="tray-filter-sep"></span>
+      <button class="tray-type-btn active" data-ttype="all" type="button">All</button>
+      <button class="tray-type-btn" data-ttype="image" type="button">Photos</button>
+      <button class="tray-type-btn" data-ttype="video" type="button">Videos</button>
+      <button class="tray-type-btn" data-ttype="audio" type="button">Audio</button>
+    </div>
+        <div class="field-label">Sort</div>
+        <div class="sort-right">
+        <div class="sort-wrap" id="traySortWrap">
+          <button id="traySortBtn" type="button" title="Sort">⇅ <span id="traySortLabel">Date</span> ▼</button>
+          <div id="traySortPanel">
+            <button type="button" class="sort-opt" data-sort="name">Name <span class="sort-dir"></span></button>
+            <button type="button" class="sort-opt" data-sort="size">Size <span class="sort-dir"></span></button>
+            <button type="button" class="sort-opt" data-sort="date">Date &amp; time <span class="sort-dir"></span></button>
+            <button type="button" class="sort-opt" data-sort="type">File type <span class="sort-dir"></span></button>
+          </div>
         </div>
+      </div>
+        <div class="field-label">Faces</div>
+        <button id="peopleScanBtn" type="button">👤 Scan faces</button>
       </div>
     </div>
 
