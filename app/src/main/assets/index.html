@@ -1268,19 +1268,24 @@
     #drawer #trayFolderPanel { display: none; position: static !important; top: auto !important; left: auto !important; right: auto !important; transform: none !important; float: none !important; width: 100% !important; box-sizing: border-box; max-height: 290px !important; overflow-y: auto !important; -webkit-overflow-scrolling: touch; margin-top: 6px; }
     #drawer #trayFolderPanel.open { display: block !important; }
     #drawer #trayFolderPanel .folder-dd-item { padding: 8px 10px; }
-    /* v36: folder squares shown on launch */
-    #folderGridOverlay { display: none; position: fixed; inset: 0; z-index: 70; background: #050811; overflow-y: auto; padding: 14px 14px 24px; color: #eef6ff; }
+    /* v37: folder squares page: adapts to device width, carries the menu and info icons */
+    #folderGridOverlay { display: none; position: fixed; inset: 0; z-index: 70; background: #050811; overflow-y: auto; padding: 12px 12px 24px; color: #eef6ff; box-sizing: border-box; }
     #folderGridOverlay.open { display: block; }
-    .fg-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-    .fg-head strong { color: var(--accent); font-size: 1.1rem; }
-    .fg-head button { width: 40px; height: 40px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.4); background: #0b1324; color: #eef6ff; }
-    .fg-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
-    @media (min-width: 720px) { .fg-grid { grid-template-columns: repeat(4, 1fr); } }
-    .fg-tile { aspect-ratio: 1 / 1; border-radius: 14px; border: 1px solid rgba(var(--accent-rgb),0.45); background: #0b1324; padding: 12px; display: flex; flex-direction: column; justify-content: space-between; text-align: left; color: #eef6ff; box-shadow: 0 0 14px rgba(var(--accent-rgb),0.12); }
-    .fg-tile .fg-icon { font-size: 2rem; }
-    .fg-tile .fg-name { font-weight: 700; font-size: 0.95rem; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
-    .fg-tile .fg-meta { font-size: 0.75rem; color: #9cb3d1; line-height: 1.4; }
+    #drawer, #drawerBackdrop { z-index: 80 !important; }
+    .fg-top { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+    .fg-top strong { flex: 1; min-width: 0; color: var(--accent); font-size: 1.1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .fg-top button { width: 42px; height: 42px; min-width: 42px; border-radius: 12px; border: 1px solid rgba(var(--accent-rgb),0.45); background: #0b1324; color: #eef6ff; font-size: 1.05rem; padding: 0; }
+    .fg-top button.info-btn { border-radius: 50%; color: var(--accent); font-weight: 800; }
+    .fg-tools { display: flex; gap: 8px; margin-bottom: 12px; }
+    .fg-tools input { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(var(--accent-rgb),0.4); background: #0b1324; color: #eef6ff; font-size: 0.95rem; box-sizing: border-box; }
+    .fg-tools button { padding: 0 12px; border-radius: 12px; border: 1px solid rgba(var(--accent-rgb),0.45); background: #0b1324; color: var(--accent); font-weight: 700; white-space: nowrap; }
+    .fg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(44vw, 210px), 1fr)); gap: 12px; }
+    .fg-tile { min-width: 0; aspect-ratio: 1 / 1; border-radius: 14px; border: 1px solid rgba(var(--accent-rgb),0.45); background: #0b1324; padding: 10px; display: flex; flex-direction: column; justify-content: space-between; text-align: left; color: #eef6ff; box-sizing: border-box; box-shadow: 0 0 14px rgba(var(--accent-rgb),0.12); overflow: hidden; }
+    .fg-tile .fg-icon { font-size: clamp(1.4rem, 6vw, 2rem); }
+    .fg-tile .fg-name { font-weight: 700; font-size: clamp(0.8rem, 3.6vw, 0.98rem); line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
+    .fg-tile .fg-meta { font-size: clamp(0.66rem, 3vw, 0.78rem); color: #9cb3d1; line-height: 1.35; }
     .fg-tile:active { border-color: var(--accent); }
+    .fg-empty { grid-column: 1 / -1; color: #9cb3d1; padding: 20px 4px; }
   </style>
 </head>
 <body>
@@ -1446,9 +1451,17 @@
     </div>
   </div>
 
-  <!-- Folder squares: shown when the app opens -->
+  <!-- Folder squares: the first page of the app -->
   <div id="folderGridOverlay">
-    <div class="fg-head"><strong>Folders</strong><button id="fgCloseBtn" type="button">✕</button></div>
+    <div class="fg-top">
+      <button id="fgMenuBtn" type="button" title="Menu">☰</button>
+      <strong>Folders (<span id="fgCount">0</span>)</strong>
+      <button id="fgInfoBtn" type="button" title="How to use" class="info-btn">i</button>
+    </div>
+    <div class="fg-tools">
+      <input id="fgSearch" type="search" placeholder="Search folder" autocomplete="off">
+      <button id="fgSortBtn" type="button">Name ▲</button>
+    </div>
     <div class="fg-grid" id="fgGrid"></div>
   </div>
 
@@ -4108,27 +4121,48 @@
       gameStop = () => { if (timer) clearTimeout(timer); };
     }
 
-    // ===== Folder squares (launch screen) =====
-    function showFolderGrid() {
-      const folders = state.folderMeta || [];
-      $('fgGrid').innerHTML = folders.length ? folders.map((f, i) => `
-        <button class="fg-tile" type="button" data-fidx="${i}">
-          <span class="fg-icon">📁</span>
-          <span class="fg-name"></span>
-          <span class="fg-meta">${f.count} files<br>${f.sizeFormatted || ''}</span>
-        </button>`).join('') : '<div style="color:#9cb3d1;">No folders found yet.</div>';
-      $('fgGrid').querySelectorAll('.fg-tile').forEach(btn => {
-        const f = folders[Number(btn.dataset.fidx)];
+    // ===== Folder squares (first page) =====
+    const FG_SORTS = [
+      { label: 'Name ▲', fn: (a, b) => a.name.localeCompare(b.name) },
+      { label: 'Name ▼', fn: (a, b) => b.name.localeCompare(a.name) },
+      { label: 'Files ▼', fn: (a, b) => b.count - a.count },
+      { label: 'Files ▲', fn: (a, b) => a.count - b.count },
+    ];
+    state.fgSort = 0;
+    function renderFolderSquares() {
+      const q = ($('fgSearch').value || '').trim().toLowerCase();
+      const list = (state.folderMeta || []).filter(f => !q || (f.name || '').toLowerCase().includes(q));
+      list.sort(FG_SORTS[state.fgSort].fn);
+      $('fgCount').textContent = list.length;
+      $('fgSortBtn').textContent = FG_SORTS[state.fgSort].label;
+      $('fgGrid').innerHTML = '';
+      if (!list.length) {
+        $('fgGrid').innerHTML = '<div class="fg-empty">No folders found.</div>';
+        return;
+      }
+      list.forEach(f => {
+        const btn = document.createElement('button');
+        btn.className = 'fg-tile';
+        btn.type = 'button';
+        btn.innerHTML = '<span class="fg-icon">📁</span><span class="fg-name"></span><span class="fg-meta"></span>';
         btn.querySelector('.fg-name').textContent = f.name;
+        btn.querySelector('.fg-meta').innerHTML = f.count + ' files<br>' + (f.sizeFormatted || '');
         btn.onclick = () => {
           $('folderGridOverlay').classList.remove('open');
           selectStorageFolder(f, true);
           openFolderTray();
         };
+        $('fgGrid').appendChild(btn);
       });
+    }
+    function showFolderGrid() {
+      renderFolderSquares();
       $('folderGridOverlay').classList.add('open');
     }
-    $('fgCloseBtn').onclick = () => { $('folderGridOverlay').classList.remove('open'); };
+    $('fgSearch').addEventListener('input', renderFolderSquares);
+    $('fgSortBtn').onclick = () => { state.fgSort = (state.fgSort + 1) % FG_SORTS.length; renderFolderSquares(); };
+    $('fgMenuBtn').onclick = () => { $('menuBtn').click(); };
+    $('fgInfoBtn').onclick = () => { $('trayInfoBtn').click(); };
 
     // ===== App guide (mind map) =====
     const GUIDE = [
