@@ -6,7 +6,7 @@ on:
     branches: [ main, master ]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -62,3 +62,16 @@ jobs:
           name: Aetheria-TV-Gallery-APK
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      # Also publish the APK as a plain file on one release. It downloads directly (no zip
+      # wrapper, which can corrupt the file) and each build replaces the previous one.
+      - name: Publish APK to the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Aetheria-TV-Gallery.apk
+          gh release delete latest-apk --yes --cleanup-tag 2>/dev/null || true
+          gh release create latest-apk Aetheria-TV-Gallery.apk \
+            --title "Latest APK" \
+            --notes "Built from commit ${GITHUB_SHA:0:7}. Download Aetheria-TV-Gallery.apk and install it." \
+            --prerelease --target "$GITHUB_SHA"
