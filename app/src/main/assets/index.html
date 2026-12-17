@@ -1766,7 +1766,7 @@
       layers.splice(i, 1);
       if (!layers.length && sentinel) { sentinel = false; skipPop++; history.back(); }
     }
-    function closeFolderToStage() { pushLayer('stage'); closeFolderTray(); }
+    function closeFolderToStage() { state.returnToFolders = false; pushLayer('stage'); closeFolderTray(); }
     function closeLayerDom(name) {
       if (name === 'drawer') $('closeDrawerBtn').click();
       else if (name === 'tray') closeFolderTray();
@@ -1780,7 +1780,14 @@
       const name = layers.pop();
       sentinel = false;
       if (name === undefined) return;
-      closeLayerDom(name);
+      if (name === 'tray' && state.returnToFolders) {
+        // Opened from the folder squares: back returns to the squares, not the stage
+        state.returnToFolders = false;
+        closeFolderTray();
+        showFolderGrid();
+      } else {
+        closeLayerDom(name);
+      }
       if (layers.length && !sentinel) { history.pushState({ aeth: 1 }, ''); sentinel = true; }
     });
     // Native Android back calls this: true = a layer was closed, false = let the app exit
@@ -2020,6 +2027,7 @@
     // Requirement 1: Clicking any folder in dropdown opens the Fullscreen Folder Content Tray
     function selectStorageFolder(folderObj, openTray = true) {
       if (!folderObj) return;
+      state.returnToFolders = false;
       state.faceFilter = null; state.trayQuery = ''; state.folderItems = null;
       if ($('traySearch')) $('traySearch').value = '';
       state.activeFolderId = folderObj.id;
@@ -4150,6 +4158,7 @@
         btn.onclick = () => {
           $('folderGridOverlay').classList.remove('open');
           selectStorageFolder(f, true);
+          state.returnToFolders = true;
           openFolderTray();
         };
         $('fgGrid').appendChild(btn);
