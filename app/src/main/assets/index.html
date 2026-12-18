@@ -1419,6 +1419,7 @@
   <section id="folderTrayOverlay" class="tray-shape-square">
     <div class="tray-header">
       <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+        <button id="trayBackBtn" type="button" title="Back" aria-label="Back">←</button>
         <button id="trayMenuBtn" type="button" title="Menu">☰</button>
         <div style="min-width:0;">
           <div id="trayFolderTitle" style="font-size:0.92rem;font-weight:700;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">📁 Folder</div>
@@ -2157,6 +2158,12 @@
       popLayer('tray');
     }
 
+    $('trayBackBtn').onclick = e => {
+      e.stopPropagation();
+      // Same as the phone's back: returns to the folder squares or the stage, whichever opened the tray
+      if (layers[layers.length - 1] === 'tray' && window.aetheriaBack()) return;
+      closeFolderTray();
+    };
     $('trayMenuBtn').onclick = e => { e.stopPropagation(); $('menuBtn').click(); };
     $('trayFolderBtn').onclick = e => { e.stopPropagation(); $('trayFolderPanel').classList.toggle('open'); };
     $('openTrayFromDrawerBtn').onclick = () => {
