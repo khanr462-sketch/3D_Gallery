@@ -198,6 +198,50 @@ public static class StorageBridge {
 
     // ---------- permissions ----------
 
+    private static final Map<String, String> smallThumbCache = Collections.synchronizedMap(
+            new LinkedHashMap<String, String>(256, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                    return size() > 300;
+                }
+            });
+
+    /**
+     * A small (about 320 px) JPEG data: URL of a photo, for the folder grid. Decoding the full-size photo
+     * for every tile is what made the grid slow. Returns "" if it cannot be made; the page then uses the full file.
+     */
+    @JavascriptInterface
+    public String getSmallThumbDataUrl(String uriString) {
+        if (uriString == null || uriString.isEmpty()) return "";
+        String cached = smallThumbCache.get(uriString);
+        if (cached != null) return cached;
+        try {
+            android.net.Uri uri = android.net.Uri.parse(uriString);
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            try (java.io.InputStream in = activity.getContentResolver().openInputStream(uri)) {
+                android.graphics.BitmapFactory.decodeStream(in, null, o);
+            }
+            int sample = 1;
+            while (o.outWidth / (sample * 2) >= 320 && o.outHeight / (sample * 2) >= 320) sample *= 2;
+            o.inJustDecodeBounds = false;
+            o.inSampleSize = sample;
+            android.graphics.Bitmap bmp;
+            try (java.io.InputStream in = activity.getContentResolver().openInputStream(uri)) {
+                bmp = android.graphics.BitmapFactory.decodeStream(in, null, o);
+            }
+            if (bmp == null) return "";
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, bos);
+            bmp.recycle();
+            String url = "data:image/jpeg;base64," + android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP);
+            smallThumbCache.put(uriString, url);
+            return url;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     /**
      * Small JPEG (as a data: URL) of a photo, or of a frame from a video, for on-device face scanning.
      * A data: URL can be drawn to a canvas without tainting it, so the page can read its pixels.

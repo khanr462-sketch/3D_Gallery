@@ -2667,6 +2667,27 @@
       }, { threshold: 0.6 });
     }
 
+    // Loads a small thumbnail for each photo tile as it comes into view (instead of full-size photos)
+    let trayImgObserver = null;
+    function makeImgObserver() {
+      if (trayImgObserver) trayImgObserver.disconnect();
+      trayImgObserver = new IntersectionObserver(entries => {
+        entries.forEach(en => {
+          if (!en.isIntersecting) return;
+          const img = en.target;
+          trayImgObserver.unobserve(img);
+          let src = img.dataset.full || '';
+          try {
+            if (window.AndroidDirectStorage && typeof AndroidDirectStorage.getSmallThumbDataUrl === 'function') {
+              const small = AndroidDirectStorage.getSmallThumbDataUrl(img.dataset.small || '');
+              if (small) src = small;
+            }
+          } catch (e) {}
+          img.src = src;
+        });
+      }, { root: $('trayScrollGrid'), rootMargin: '300px 0px' });
+    }
+
     // ----- Quick jump: 0-9 and A-Z (v40) -----
     const ALPHA_KEYS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
     function alphaKeyOf(name) {
@@ -2717,6 +2738,7 @@
       const grid = $('trayScrollGrid');
       grid.innerHTML = '';
       makePreviewObserver();
+      makeImgObserver();
       renderPeopleStrip();
 
       if (!state.items.length) {
@@ -2773,10 +2795,13 @@
           inner.appendChild(badge);
         } else {
           const img = document.createElement('img');
-          img.src = item.thumb || item.url;
-          img.loading = 'lazy';
           img.alt = item.name;
+          img.decoding = 'async';
+          // Small thumbnail, loaded only when the tile scrolls into view (see trayImgObserver)
+          img.dataset.small = item.contentUri || item.url;
+          img.dataset.full = item.thumb || item.url;
           inner.appendChild(img);
+          if (trayImgObserver) trayImgObserver.observe(img);
         }
 
         // Checkmark badge for multi-selection

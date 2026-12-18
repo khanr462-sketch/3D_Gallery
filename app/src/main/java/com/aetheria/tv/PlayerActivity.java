@@ -43,7 +43,7 @@ import java.util.Locale;
 /**
  * Built-in video player (Media3 / ExoPlayer) for formats the WebView cannot play, such as MKV.
  *   swipe left/right  = back / forward 30 s (a longer swipe = 1 min)
- *   swipe up/down from the left or right edge, or the bottom strip = brightness (left) / volume (right)
+ *   swipe up/down in the central 80% of the screen = brightness (left half) / volume (right half)
  *   ⏭ / 🔁 / 🔂 (next to the total time) = auto next, loop this folder, loop this file
  *   tap = show or hide controls
  *   🔒 = lock the screen (touch is ignored until 🔒 is tapped again)
@@ -561,13 +561,10 @@ public class PlayerActivity extends Activity {
         }
     }
 
-    /** Vertical swipes count only from the left or right edge, or from the bottom strip (left = brightness, right = volume). */
+    /** Gestures work in the central 80% of the screen, both orientations. Left half = brightness, right half = volume. */
     private int gestureZone(float x, float y, float w, float h) {
-        float edge = getResources().getDisplayMetrics().density * 48f;
-        boolean bottom = y > h * 0.7f;
-        if (x < edge || (bottom && x < w / 2f)) return 1;
-        if (x > w - edge || (bottom && x >= w / 2f)) return 2;
-        return 0;
+        if (x < w * 0.1f || x > w * 0.9f || y < h * 0.1f || y > h * 0.9f) return 0;
+        return x < w / 2f ? 1 : 2;
     }
 
     private float readSystemBrightness() {
