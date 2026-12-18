@@ -214,7 +214,7 @@ public class PlayerActivity extends Activity {
                 minimizeOrBackground();
             }
         });
-        root.addView(minBtn);
+        addBottomTool(minBtn);
 
         infoBtn = makeChip("ℹ", Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         infoBtn.setOnClickListener(new View.OnClickListener() {
@@ -223,7 +223,7 @@ public class PlayerActivity extends Activity {
                 showProperties();
             }
         });
-        root.addView(infoBtn);
+        addBottomTool(infoBtn);
         // Big centre play / pause, one tap away (shown with the other icons)
         centerBtn = makeChip("▶", Gravity.CENTER);
         centerBtn.setTextSize(40);
@@ -356,6 +356,18 @@ public class PlayerActivity extends Activity {
         }
     }
 
+    /** Puts an icon in the bottom row, under the time bar (with fit, rotate and repeat). */
+    private void addBottomTool(TextView v) {
+        v.setLayoutParams(new android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+        v.setTextSize(20);
+        v.setPadding(18, 6, 18, 6);
+        View duration = playerView.findViewById(androidx.media3.ui.R.id.exo_duration);
+        if (duration != null && duration.getParent() instanceof ViewGroup) {
+            ((ViewGroup) duration.getParent()).addView(v);
+        }
+    }
+
     /** Auto next (plays on through the folder), loop the folder, or loop this file. Remembered between opens. */
     private void addRepeatButtonNextToTotalTime() {
         repeatIdx = getSharedPreferences(RESUME_PREFS, MODE_PRIVATE).getInt("repeat-mode", 0) % REPEAT_ICONS.length;
@@ -423,8 +435,6 @@ public class PlayerActivity extends Activity {
     private void showChips(boolean on) {
         int v = (on && !inPip) ? View.VISIBLE : View.GONE;
         lockBtn.setVisibility(v);
-        minBtn.setVisibility(v);
-        infoBtn.setVisibility(v);
         if (centerBtn != null) centerBtn.setVisibility(v);
     }
 

@@ -1191,7 +1191,7 @@
     #soundVideoModal { display: none; position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 80; background: #000; overflow: hidden; }
     #soundVideoModal.open { display: block; }
     .sv-top { position: absolute; top: 0; left: 0; right: 0; z-index: 3; display: flex; gap: 6px; align-items: center; padding: 10px; background: linear-gradient(rgba(0,0,0,0.75), rgba(0,0,0,0)); transition: opacity 0.3s; }
-    #soundVideoModal.sv-ui-hidden .sv-top, #soundVideoModal.sv-ui-hidden #svSeek { opacity: 0; pointer-events: none; }
+    #soundVideoModal.sv-ui-hidden .sv-top, #soundVideoModal.sv-ui-hidden #svBottom { opacity: 0; pointer-events: none; }
     .sv-top button { min-width: 40px; height: 40px; padding: 0 8px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.5); background: rgba(6,14,28,0.75); color: #e6f7ff; font-size: 1rem; }
     .sv-top button.on { background: rgba(var(--accent-rgb),0.35); }
     .sv-top .sv-danger { color: #ff5c7a; border-color: #ff5c7a; }
@@ -1201,10 +1201,10 @@
     #svStage { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; }
     #soundVideoPlayer { width: 100%; height: 100%; object-fit: contain; background: #000; transform-origin: center center; }
     #svIcon { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 3.5rem; color: #fff; opacity: 0; transition: opacity 0.25s; pointer-events: none; text-shadow: 0 0 12px rgba(0,0,0,0.8); }
-    #svHint { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: 92%; padding: 6px 12px; border-radius: 10px; background: rgba(0,0,0,0.6); color: #e6f7ff; font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity 0.3s; pointer-events: none; }
+    #svHint { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); max-width: 92%; padding: 6px 12px; border-radius: 10px; background: rgba(0,0,0,0.6); color: #e6f7ff; font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity 0.3s; pointer-events: none; }
     /* ===== v22: lock + gesture player ===== */
     #svUnlock { display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 4; padding: 14px 22px; border-radius: 14px; border: 1px solid var(--accent); background: rgba(6,14,28,0.85); color: #e6f7ff; font-size: 1rem; font-weight: 700; }
-    #soundVideoModal.sv-locked .sv-top, #soundVideoModal.sv-locked #svSeek { display: none; }
+    #soundVideoModal.sv-locked .sv-top, #soundVideoModal.sv-locked #svBottom { display: none; }
     #soundVideoModal.sv-locked:not(.sv-ui-hidden) #svUnlock { display: block; }
     #svLock.on { background: rgba(var(--accent-rgb),0.35); }
     /* ===== v23: sort at right, detailed tray layout ===== */
@@ -1226,7 +1226,8 @@
     .tm-sub { color: #9cb3d1; font-size: 0.74rem; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .tm-type { color: var(--accent); font-size: 0.72rem; margin-top: 3px; font-weight: 600; }
     /* ===== v24: seek bar with times, rotation buttons ===== */
-    #svSeek { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; align-items: center; gap: 10px; padding: 18px 14px 16px; background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.8)); transition: opacity 0.3s; }
+    #svBottom { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.85)); transition: opacity 0.3s; padding-bottom: 10px; }
+    #svSeek { display: flex; align-items: center; gap: 10px; padding: 18px 14px 4px; }
     .sv-time { color: #e6f7ff; font-size: 0.8rem; font-weight: 600; min-width: 56px; font-variant-numeric: tabular-nums; }
     #svLeft { text-align: left; }
     #svRight { text-align: right; }
@@ -1238,6 +1239,15 @@
     /* ===== v27: full-screen fit, immersive ===== */
     .sv-fit { padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(var(--accent-rgb),0.5); background: rgba(6,14,28,0.75); color: #e6f7ff; font-size: 0.75rem; font-weight: 700; white-space: nowrap; }
     #svFs.on { background: rgba(var(--accent-rgb),0.35); }
+    /* ===== v47: tools row under the time bar; top bar keeps close and lock only ===== */
+    #svTools { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 4px 10px 2px; }
+    #svTools button { min-width: 40px; height: 38px; padding: 0 8px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.5); background: rgba(6,14,28,0.75); color: #e6f7ff; font-size: 1rem; }
+    #svTools button.on { background: rgba(var(--accent-rgb),0.35); }
+    #svSpeed { font-size: 0.8rem !important; font-weight: 700; }
+    /* Thumbnails: dark tile until the picture loads; no broken-image icon or file name */
+    .tray-cell-inner img { opacity: 0; transition: opacity 0.25s; }
+    .tray-cell-inner img.thumb-ready { opacity: 1; }
+    .tray-cell-inner img.thumb-failed { opacity: 0; }
     /* ===== v30: info, mind map, properties, aligned sort ===== */
     .tray-search-row { display: flex; gap: 8px; align-items: center; }
     .tray-search-row input { flex: 1; min-width: 0; width: auto; }
@@ -1525,12 +1535,6 @@
     <div class="sv-top" id="svTop">
       <button id="closeSoundVideoBtn" type="button" title="Close">✕</button>
       <span id="soundVideoTitle" class="sv-title">Video</span>
-      <button id="svLoop" type="button" title="Loop">🔁</button>
-      <button id="svFs" type="button" title="Fullscreen">⛶</button>
-      <button id="svLand" type="button" title="Horizontal lock">⟷</button>
-      <button id="svAuto" type="button" title="Auto rotate">🔄</button>
-      <button id="svCast" type="button" title="Share screen to TV">📺</button>
-      <button id="svInfo" type="button" title="Properties">ℹ</button>
       <button id="svLock" type="button" title="Lock screen">🔓</button>
     </div>
     <div id="svStage">
@@ -1539,11 +1543,24 @@
       <div id="svHint"></div>
       <button id="svUnlock" type="button">🔒 Tap to unlock</button>
     </div>
-    <div id="svSeek">
-      <span id="svLeft" class="sv-time">-0:00</span>
-      <div id="svTrack"><div id="svFill"></div><div id="svKnob"></div></div>
-      <span id="svRight" class="sv-time">0:00</span>
-      <button id="svFit" type="button" class="sv-fit" title="Screen size">Fill</button>
+    <div id="svBottom">
+      <div id="svSeek">
+        <span id="svLeft" class="sv-time">-0:00</span>
+        <div id="svTrack"><div id="svFill"></div><div id="svKnob"></div></div>
+        <span id="svRight" class="sv-time">0:00</span>
+        <button id="svFit" type="button" class="sv-fit" title="Screen size">Fill</button>
+      </div>
+      <div id="svTools">
+        <button id="svPrev" type="button" title="Previous video">⏮</button>
+        <button id="svNext" type="button" title="Next video">⏭</button>
+        <button id="svLoop" type="button" title="Loop">🔁</button>
+        <button id="svSpeed" type="button" title="Playback speed">1×</button>
+        <button id="svLand" type="button" title="Horizontal lock">⟷</button>
+        <button id="svAuto" type="button" title="Auto rotate">🔄</button>
+        <button id="svFs" type="button" title="Fullscreen">⛶</button>
+        <button id="svCast" type="button" title="Share screen to TV">📺</button>
+        <button id="svInfo" type="button" title="Properties">ℹ</button>
+      </div>
     </div>
   </div>
 
@@ -2333,7 +2350,7 @@
       svSetImmersive(true, true);
       svOrient(sv.orient, true);
       svLoad(i);
-      svToast('Swipe ←→ 30 s (long swipe 1 min) · Left ↕ brightness · Right ↕ volume');
+      svToast('Swipe ←→ 30 s (long swipe 1 min) · Centre ↕: left brightness, right volume');
     }
 
     $('closeSoundVideoBtn').onclick = () => {
@@ -2352,6 +2369,17 @@
       const p = svPlayer(); p.loop = !p.loop;
       $('svLoop').classList.toggle('on', p.loop);
       svToast(p.loop ? 'Loop on' : 'Loop off');
+      svShowUi();
+    };
+    $('svPrev').onclick = () => { svLoad(sv.idx - 1); };
+    $('svNext').onclick = () => { svLoad(sv.idx + 1); };
+    const SV_SPEEDS = [1, 1.25, 1.5, 2, 0.75];
+    $('svSpeed').onclick = () => {
+      const p = svPlayer();
+      const i = (SV_SPEEDS.indexOf(p.playbackRate) + 1) % SV_SPEEDS.length;
+      p.playbackRate = SV_SPEEDS[i];
+      $('svSpeed').textContent = SV_SPEEDS[i] + '×';
+      svToast('Speed ' + SV_SPEEDS[i] + '×');
       svShowUi();
     };
     // Full screen: native immersive mode (hides the system bars). The browser fullscreen API does not work inside the app.
@@ -2453,12 +2481,12 @@
     // Touch:
     //   tap = play/pause (double-tap = reset zoom)
     //   horizontal swipe = seek 30 s, long swipe (1/3 of screen width) = 1 min
-    //   vertical swipe on left half = brightness, right half = volume
+    //   vertical swipe in the central 80%: left half = brightness, right half = volume
     //   when zoomed in, a drag pans instead
     (function svTouch() {
       const el = $('svStage');
       let t0 = null, sx = 0, sy = 0, px0 = 0, py0 = 0, mode = null, moved = false, pinch = false;
-      let startDist = 0, startScale = 1, startBright = 1, startVol = 1, side = 'left';
+      let startDist = 0, startScale = 1, startBright = 1, startVol = 1, side = 'left', zoneOk = false;
       const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
       const W = () => window.innerWidth || 400;
       const H = () => window.innerHeight || 800;
@@ -2483,6 +2511,8 @@
         sx = e.touches[0].clientX; sy = e.touches[0].clientY;
         px0 = sv.panX; py0 = sv.panY;
         side = sx < W() / 2 ? 'left' : 'right';
+        // Brightness / volume swipes only in the central 80% of the screen
+        zoneOk = sx > W() * 0.1 && sx < W() * 0.9 && sy > H() * 0.1 && sy < H() * 0.9;
         startBright = state.brightness;
         startVol = svPlayer().volume;
       }, { passive: true });
@@ -2501,7 +2531,7 @@
         if (!moved) return;
         if (sv.scale > 1) { sv.panX = px0 + dx; sv.panY = py0 + dy; svApply(); mode = 'pan'; return; }
         if (!mode) mode = Math.abs(dy) > Math.abs(dx) ? 'vert' : 'horiz';
-        if (mode === 'vert') {
+        if (mode === 'vert' && zoneOk) {
           const delta = (sy - y) / (H() * 0.6);      // swipe up = more, down = less
           if (side === 'left') {
             setBrightness(startBright + delta);
@@ -2677,6 +2707,7 @@
           const img = en.target;
           trayImgObserver.unobserve(img);
           let src = img.dataset.full || '';
+          if (!src) { img.classList.add('thumb-failed'); return; }
           try {
             if (window.AndroidDirectStorage && typeof AndroidDirectStorage.getSmallThumbDataUrl === 'function') {
               const small = AndroidDirectStorage.getSmallThumbDataUrl(img.dataset.small || '');
@@ -2795,8 +2826,17 @@
           inner.appendChild(badge);
         } else {
           const img = document.createElement('img');
-          img.alt = item.name;
+          img.alt = '';
           img.decoding = 'async';
+          img.addEventListener('load', () => img.classList.add('thumb-ready'));
+          img.addEventListener('error', () => {
+            if (img.dataset.fallback !== '1' && img.dataset.full && img.getAttribute('src') !== img.dataset.full) {
+              img.dataset.fallback = '1';
+              img.src = img.dataset.full;
+            } else {
+              img.classList.add('thumb-failed');
+            }
+          });
           // Small thumbnail, loaded only when the tile scrolls into view (see trayImgObserver)
           img.dataset.small = item.contentUri || item.url;
           img.dataset.full = item.thumb || item.url;
@@ -4347,7 +4387,7 @@
     const GUIDE = [
       ['Tray', ['Sort: Name, Size, Date & time, File type (tap again to reverse)', 'Search by file name or person', 'Folder dropdown and folder title', 'Press a tile for 5 s to select several', 'Scan faces: filter by person, name them', 'Layout: Grid or Detailed (name, date, size, type)', 'Tile shapes: Square, Hexagon, Star']],
       ['Viewing', ['Single, 3D carousel and 3D spatial stage modes', 'Zoom, pinch and fit options', 'Whole-photo view on shaped frames']],
-      ['Video', ['Tap: play with sound (preview is silent)', 'Double-tap: full-screen player', 'Swipe ←→: skip 30 s (long swipe 1 min)', 'Left side ↕: brightness, right side ↕: volume', '🔒 lock, ⟷ horizontal, 🔄 auto rotate', 'Fill / Fit / Stretch, ⛶ full screen', '📺 share screen to a TV', 'ℹ file properties', 'MKV and other formats: built-in player']],
+      ['Video', ['Tap: play or pause, then the controls appear (they hide after a few seconds)', 'Double-tap: reset zoom; pinch to zoom, drag to pan', 'Swipe ←→: skip 30 s (long swipe 1 min)', 'Centre of screen, swipe ↕: left half brightness, right half volume', 'Top bar: ✕ close, 🔓 lock the screen (touch is ignored until unlocked)', 'Under the time bar: ⏮ previous, ⏭ next, 🔁 loop, 1× speed, ⟷ horizontal lock, 🔄 auto rotate, ⛶ full screen, 📺 share to TV, ℹ file info', 'Fill / Fit / Stretch: the button at the end of the time bar', 'When a video ends it plays the next one in the folder (auto next), unless loop is on', 'MKV and other formats open in the built-in player: ⧉ minimize, 🔁 repeat, 🔄 rotate, ℹ info, and the same gestures']],
       ['Menu ☰', ['Tray View, Studio controls, Theme and colour', 'Folders and friend-room sync', 'Games: Tic-Tac-Toe, 2048, Memory Match']],
       ['Files', ['Select several to view in the stage', 'Copy, move, create folder, delete', 'ℹ shows name, size, date, location']],
     ];
