@@ -148,6 +148,7 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(dialogs());
 
         bridge = new StorageBridge(this);
+        askAllFilesOnceAtInstall();
         webView.addJavascriptInterface(bridge, "AndroidDirectStorage");
         webView.loadUrl("file:///android_asset/index.html");
     }
@@ -165,6 +166,15 @@ public class MainActivity extends Activity {
                 value -> {
                     if (value == null || !value.contains("handled")) finish();
                 });
+    }
+
+    /** At installation only: asks for All files access once, so every folder and subfolder can be seen. */
+    private void askAllFilesOnceAtInstall() {
+        if (Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager()) return;
+        android.content.SharedPreferences prefs = getSharedPreferences("aeth", MODE_PRIVATE);
+        if (prefs.getBoolean("allFilesAsked", false)) return;
+        prefs.edit().putBoolean("allFilesAsked", true).apply();
+        webView.postDelayed(() -> bridge.requestAllFilesAccess(), 1200);
     }
 
     @Override
@@ -2056,6 +2066,31 @@ public static class StorageBridge {
             t[0]++;
             t[1] += it.size;
             if (parts.length >= 3) subs.get(parts[0]).add(parts[1]);
+        }
+        File[] childDirs = new File(dir).listFiles();
+        if (childDirs != null) {
+            for (File c : childDirs) {
+                if (!c.isDirectory()) continue;
+                String cn = c.getName();
+                if (cn.startsWith(".") || cn.equals("Android")) continue;
+                long[] t = totals.get(cn);
+                if (t == null) {
+                    t = new long[2];
+                    totals.put(cn, t);
+                    subs.put(cn, new HashSet<String>());
+                }
+                File[] grand = c.listFiles();
+                if (grand != null) {
+                    for (File g : grand) {
+                        if (g.isDirectory() && !g.getName().startsWith(".") && !g.getName().equals("Android")) {
+                            subs.get(cn).add(g.getName());
+                        } else if (g.isFile() && isDocName(g.getName())) {
+                            t[0]++;          // documents directly in this subfolder
+                            t[1] += g.length();
+                        }
+                    }
+                }
+            }
         }
         JSONArray folders = new JSONArray();
         for (Map.Entry<String, long[]> e : totals.entrySet()) {
