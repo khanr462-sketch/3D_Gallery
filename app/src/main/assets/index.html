@@ -66,7 +66,10 @@
       backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
       box-shadow: 0 10px 26px rgba(0,0,0,.45) !important;
     }
-    .glass-on .nb img { width: 84% !important; height: 84% !important; margin: 8%; object-fit: cover; border-radius: 6px; }
+    .glass-on .nb img { width: 84% !important; height: 84% !important; margin: 8%; border-radius: 6px; }
+    /* Neighbour photos show whole, in a rounded rectangle (no geometry crop) */
+    .spatial-tile.nb, .carousel-card.nb { border-radius: 12px !important; }
+    .nb img { object-fit: contain !important; }
     /* Header and bottom bar hide after a few seconds without touch */
     #bottomControls { transition: opacity 0.3s ease; }
     body.chrome-hidden #topBar, body.chrome-hidden #bottomControls { opacity: 0 !important; pointer-events: none; }
@@ -1804,8 +1807,8 @@
             </div>
           </div>
 
-          <div class="field-label">Tile Frame Geometry</div>
-          <div class="custom-select" id="csSpatialShape" data-value="shape-card">
+          <div class="field-label" style="display:none;">Tile Frame Geometry</div>
+          <div class="custom-select" id="csSpatialShape" data-value="shape-card" style="display:none;">
             <div class="custom-select-trigger"><span class="cs-label">3D Rounded Card</span><span>▼</span></div>
             <div class="custom-select-list">
               <div class="custom-select-opt selected" data-val="shape-card"><span>3D Rounded Card</span><span>✓</span></div>
@@ -4284,7 +4287,7 @@
       const view3D = $('view3D');
       const spatial3D = $('spatial3DStage');
 
-      $('spatialOptions').style.display = (mode === '3d-spatial' || mode === '3d-view') ? 'block' : 'none';
+      $('spatialOptions').style.display = mode === '3d-spatial' ? 'block' : 'none';
       // Spatial mode has no full-screen blur behind it; the neighbour photos carry the blur instead
       document.body.classList.toggle('no-backdrop', mode === '3d-spatial');
 
@@ -4322,17 +4325,16 @@
         view3D.innerHTML = '';
 
         const g = stageGeom();
-        const shapeClass = $('csSpatialShape').dataset.value;
         trio.forEach(({ idx, slot }) => {
           const item = list[idx];
           const isFront = slot === 0;
           const card = document.createElement('div');
-          card.className = 'carousel-card' + (isFront ? '' : ' nb ' + shapeClass);
+          card.className = 'carousel-card' + (isFront ? '' : ' nb');
           card.style.width = (isFront ? g.fw : g.nw) + 'px';
           card.style.height = (isFront ? g.fh : g.nh) + 'px';
           card.style.background = isFront ? '#000' : 'transparent';
           const tx = isFront ? 0 : slot * g.nw * 1.2;
-          const ty = isFront ? 0 : g.fh / 2 - g.nh * 0.3;
+          const ty = isFront ? 0 : g.fh / 2 - g.nh * 0.6;
           const tz = isFront ? 40 : 60;
           const ry = isFront ? 0 : slot * -22;
           card.style.transform = `translate3d(${tx}px, ${ty}px, ${tz}px) rotateY(${ry}deg)`;
@@ -4362,20 +4364,19 @@
         spatial3D.classList.add('active');
         spatial3D.innerHTML = '';
         const pattern = $('csSpatialPattern').dataset.value;
-        const shapeClass = $('csSpatialShape').dataset.value;
 
         const g = stageGeom();
         trio.forEach(({ idx, slot }) => {
           const item = list[idx];
           const isFront = slot === 0;
           const tile = document.createElement('div');
-          tile.className = isFront ? 'spatial-tile is-front' : `spatial-tile nb ${shapeClass}`;
+          tile.className = isFront ? 'spatial-tile is-front' : 'spatial-tile nb';
           tile.style.width = (isFront ? g.fw : g.nw) + 'px';
           tile.style.height = (isFront ? g.fh : g.nh) + 'px';
           tile.style.background = isFront ? '#000' : 'transparent';
 
           const tx = isFront ? 0 : slot * g.nw * 1.2;
-          const ty = isFront ? 0 : g.fh / 2 - g.nh * 0.3;
+          const ty = isFront ? 0 : g.fh / 2 - g.nh * 0.6;
           const tz = isFront ? 50 : 60;
           const ry = isFront ? 0 : slot * (pattern === 'triangle-pyramid' ? -20 : -26);
           tile.style.transform = `translate3d(${tx}px, ${ty}px, ${tz}px) rotateY(${ry}deg)`;
