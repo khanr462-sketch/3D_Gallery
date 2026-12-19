@@ -3530,6 +3530,11 @@
           inner.innerHTML = '<span class="audio-glyph"></span><span class="audio-ext"></span>';
           inner.querySelector('.audio-glyph').textContent = dglyph;
           inner.querySelector('.audio-ext').textContent = (dext || 'doc').toUpperCase();
+          // File name scrolls across the bottom, like the video name
+          const dbadge = document.createElement('span');
+          dbadge.className = 'tray-video-badge';
+          dbadge.innerHTML = docBadgeMarkup(item);
+          inner.appendChild(dbadge);
         } else if (item.type === 'audio') {
           inner.classList.add('audio-tile');
           const ext0 = itemExt(item);
@@ -4502,6 +4507,10 @@
       return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
     // Video tile label: play icon + file name running across (two copies for a seamless loop)
+    function docBadgeMarkup(item) {
+      const run = `<span class="tv-run">${esc(item.name || 'Document')}&nbsp;&nbsp;•&nbsp;&nbsp;</span>`;
+      return `<span class="tv-ico">📄</span><span class="tv-mq"><span class="tv-track">${run}${run}</span></span>`;
+    }
     function badgeMarkup(item, playing) {
       const run = `<span class="tv-run">${esc(item.name || 'Video')}&nbsp;&nbsp;•&nbsp;&nbsp;</span>`;
       return `<span class="tv-ico">${playing ? '⏸' : '▶'}</span><span class="tv-mq"><span class="tv-track">${run}${run}</span></span>`;
