@@ -728,6 +728,263 @@ public static class StorageBridge {
         }
     }
 
+    // ---------- Word: rich text (bold, italic, underline, strike, size, colour, font, alignment) ----------
+    // Each paragraph keeps its own paragraph settings (style, numbering, spacing). Paragraphs with pictures,
+    // links, fields or tables are shown but never changed.
+
+    private static Element firstChildTag(Element el, String tag) {
+        if (el == null) return null;
+        for (Node n = el.getFirstChild(); n != null; n = n.getNextSibling()) {
+            if (n instanceof Element && tag.equals(((Element) n).getTagName())) return (Element) n;
+        }
+        return null;
+    }
+
+    private static boolean onOff(Element rPr, String tag) {
+        Element el = firstChildTag(rPr, tag);
+        if (el == null) return false;
+        String v = el.getAttribute("w:val");
+        return !("0".equals(v) || "false".equals(v) || "none".equals(v));
+    }
+
+    private static String runText(Element r) {
+        StringBuilder sb = new StringBuilder();
+        for (Node n = r.getFirstChild(); n != null; n = n.getNextSibling()) {
+            if (!(n instanceof Element)) continue;
+            String tag = ((Element) n).getTagName();
+            if ("w:t".equals(tag)) sb.append(n.getTextContent());
+            else if ("w:tab".equals(tag)) sb.append('\t');
+            else if ("w:br".equals(tag)) sb.append('\n');
+        }
+        return sb.toString();
+    }
+
+    private static final String[] KEEP_TAGS = {"w:drawing", "w:pict", "w:hyperlink", "w:fldSimple", "w:fldChar",
+            "w:instrText", "w:object", "w:sdt"};
+
+    private static List<Element> bodyBlocks(Element body) {
+        List<Element> out = new ArrayList<>();
+        for (Node n = body.getFirstChild(); n != null; n = n.getNextSibling()) {
+            if (n instanceof Element) {
+                String tag = ((Element) n).getTagName();
+                if ("w:p".equals(tag) || "w:tbl".equals(tag)) out.add((Element) n);
+            }
+        }
+        return out;
+    }
+
+    private static JSONObject richBlock(Element el) throws JSONException {
+        JSONObject o = new JSONObject();
+        if ("w:tbl".equals(el.getTagName())) {
+            String t = textOfTags(el, "w:t");
+            o.put("type", "tbl").put("keep", true).put("text", "[Table] " + (t.length() > 60 ? t.substring(0, 60) + "…" : t));
+            return o;
+        }
+        o.put("type", "p");
+        boolean keep = false;
+        for (String tag : KEEP_TAGS) {
+            if (el.getElementsByTagName(tag).getLength() > 0) keep = true;
+        }
+        o.put("keep", keep);
+        if (keep) {
+            o.put("text", textOfTags(el, "w:t"));
+            return o;
+        }
+        Element jc = firstChildTag(firstChildTag(el, "w:pPr"), "w:jc");
+        o.put("align", jc == null ? "" : jc.getAttribute("w:val"));
+        JSONArray runs = new JSONArray();
+        for (Node n = el.getFirstChild(); n != null; n = n.getNextSibling()) {
+            if (!(n instanceof Element) || !"w:r".equals(((Element) n).getTagName())) continue;
+            Element r = (Element) n;
+            Element rPr = firstChildTag(r, "w:rPr");
+            JSONObject rn = new JSONObject();
+            rn.put("t", runText(r));
+            rn.put("b", onOff(rPr, "w:b")).put("i", onOff(rPr, "w:i")).put("s", onOff(rPr, "w:strike"));
+            rn.put("u", onOff(rPr, "w:u"));
+            Element sz = firstChildTag(rPr, "w:sz");
+            if (sz != null) {
+                try {
+                    rn.put("sz", Integer.parseInt(sz.getAttribute("w:val")) / 2.0);
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            Element col = firstChildTag(rPr, "w:color");
+            if (col != null && !col.getAttribute("w:val").isEmpty() && !"auto".equals(col.getAttribute("w:val"))) {
+                rn.put("c", col.getAttribute("w:val"));
+            }
+            Element rf = firstChildTag(rPr, "w:rFonts");
+            if (rf != null && !rf.getAttribute("w:ascii").isEmpty()) rn.put("f", rf.getAttribute("w:ascii"));
+            runs.put(rn);
+        }
+        o.put("runs", runs);
+        return o;
+    }
+
+    @JavascriptInterface
+    public String docReadDocxRich(String path, String uri) {
+        try {
+            byte[] xml = readZip(readDocBytes(path, uri)).get("word/document.xml");
+            if (xml == null) throw new IOException("This is not a Word (.docx) file");
+            Element body = (Element) parseXml(xml).getElementsByTagName("w:body").item(0);
+            JSONArray blocks = new JSONArray();
+            for (Element el : bodyBlocks(body)) blocks.put(richBlock(el));
+            return docOk(new JSONObject().put("paras", blocks));
+        } catch (Exception e) {
+            return docErr(e);
+        }
+    }
+
+    private static Element buildRPr(Document d, JSONObject rn) {
+        Element rPr = d.createElement("w:rPr");
+        boolean any = false;
+        String f = rn.optString("f", "");
+        if (!f.isEmpty()) {
+            Element rf = d.createElement("w:rFonts");
+            rf.setAttribute("w:ascii", f);
+            rf.setAttribute("w:hAnsi", f);
+            rf.setAttribute("w:cs", f);
+            rPr.appendChild(rf);
+            any = true;
+        }
+        if (rn.optBoolean("b")) { rPr.appendChild(d.createElement("w:b")); any = true; }
+        if (rn.optBoolean("i")) { rPr.appendChild(d.createElement("w:i")); any = true; }
+        if (rn.optBoolean("s")) { rPr.appendChild(d.createElement("w:strike")); any = true; }
+        String c = rn.optString("c", "");
+        if (!c.isEmpty()) {
+            Element col = d.createElement("w:color");
+            col.setAttribute("w:val", c);
+            rPr.appendChild(col);
+            any = true;
+        }
+        double sz = rn.optDouble("sz", 0);
+        if (sz > 0) {
+            String hp = String.valueOf(Math.round(sz * 2));
+            Element s = d.createElement("w:sz");
+            s.setAttribute("w:val", hp);
+            rPr.appendChild(s);
+            Element cs = d.createElement("w:szCs");
+            cs.setAttribute("w:val", hp);
+            rPr.appendChild(cs);
+            any = true;
+        }
+        if (rn.optBoolean("u")) {
+            Element u = d.createElement("w:u");
+            u.setAttribute("w:val", "single");
+            rPr.appendChild(u);
+            any = true;
+        }
+        return any ? rPr : null;
+    }
+
+    private static void appendRunText(Document d, Element r, String text) {
+        StringBuilder buf = new StringBuilder();
+        for (int i = 0; i <= text.length(); i++) {
+            boolean end = i == text.length();
+            char ch = end ? ' ' : text.charAt(i);
+            if (end || ch == '\n' || ch == '\t') {
+                if (buf.length() > 0) {
+                    Element t = d.createElement("w:t");
+                    t.setAttribute("xml:space", "preserve");
+                    t.setTextContent(buf.toString());
+                    r.appendChild(t);
+                    buf.setLength(0);
+                }
+                if (!end) r.appendChild(d.createElement(ch == '\n' ? "w:br" : "w:tab"));
+            } else {
+                buf.append(ch);
+            }
+        }
+    }
+
+    private static void rewriteBlock(Document d, Element p, JSONObject en) throws JSONException {
+        Element pPr = firstChildTag(p, "w:pPr");
+        for (Node c = p.getFirstChild(); c != null; ) {
+            Node next = c.getNextSibling();
+            if (c != pPr) p.removeChild(c);
+            c = next;
+        }
+        String align = en.optString("align", "");
+        if (!align.isEmpty()) {
+            if (pPr == null) {
+                pPr = d.createElement("w:pPr");
+                p.insertBefore(pPr, p.getFirstChild());
+            }
+            Element jc = firstChildTag(pPr, "w:jc");
+            if (jc == null) {
+                jc = d.createElement("w:jc");
+                Node before = null;
+                for (Node n = pPr.getFirstChild(); n != null; n = n.getNextSibling()) {
+                    String t = n.getNodeName();
+                    if ("w:rPr".equals(t) || "w:sectPr".equals(t) || "w:pPrChange".equals(t)) {
+                        before = n;
+                        break;
+                    }
+                }
+                pPr.insertBefore(jc, before);
+            }
+            jc.setAttribute("w:val", align);
+        }
+        JSONArray runs = en.optJSONArray("runs");
+        if (runs == null) return;
+        for (int i = 0; i < runs.length(); i++) {
+            JSONObject rn = runs.getJSONObject(i);
+            Element r = d.createElement("w:r");
+            Element rPr = buildRPr(d, rn);
+            if (rPr != null) r.appendChild(rPr);
+            appendRunText(d, r, rn.optString("t", ""));
+            p.appendChild(r);
+        }
+    }
+
+    @JavascriptInterface
+    public String docSaveDocxRich(String path, String uri, String json) {
+        try {
+            Map<String, byte[]> parts = readZip(readDocBytes(path, uri));
+            byte[] xml = parts.get("word/document.xml");
+            if (xml == null) throw new IOException("This is not a Word (.docx) file");
+            Document d = parseXml(xml);
+            Element body = (Element) d.getElementsByTagName("w:body").item(0);
+            List<Element> els = bodyBlocks(body);
+            JSONArray entries = new JSONObject(json).getJSONArray("paras");
+            Element template = null;
+            for (Element el : els) {
+                if ("w:p".equals(el.getTagName())) template = el;
+            }
+            Node sectPr = firstChildTag(body, "w:sectPr");
+            Set<Element> used = new HashSet<>();
+            Element prev = null;
+            for (int k = 0; k < entries.length(); k++) {
+                JSONObject en = entries.getJSONObject(k);
+                int src = en.optInt("src", -1);
+                Element el;
+                if (src >= 0 && src < els.size()) {
+                    el = els.get(src);
+                    used.add(el);
+                    if (prev != null) body.insertBefore(el, prev.getNextSibling());
+                    if (!en.optBoolean("keep", false) && "w:p".equals(el.getTagName())) rewriteBlock(d, el, en);
+                } else {
+                    el = d.createElement("w:p");
+                    if (template != null) {
+                        Element tpl = firstChildTag(template, "w:pPr");
+                        if (tpl != null) el.appendChild(tpl.cloneNode(true));
+                    }
+                    rewriteBlock(d, el, en);
+                    Node ref = prev != null ? prev.getNextSibling() : (els.isEmpty() ? sectPr : els.get(0));
+                    body.insertBefore(el, ref);
+                }
+                prev = el;
+            }
+            for (Element el : els) {
+                if (!used.contains(el)) body.removeChild(el);
+            }
+            parts.put("word/document.xml", toXmlBytes(d));
+            writeDocBytes(path, writeZip(parts));
+            return docOk(new JSONObject());
+        } catch (Exception e) {
+            return docErr(e);
+        }
+    }
+
     private static final Map<String, String> smallThumbCache = Collections.synchronizedMap(
             new LinkedHashMap<String, String>(256, 0.75f, true) {
                 @Override
@@ -1126,14 +1383,39 @@ public static class StorageBridge {
         });
     }
 
+    /** An address other apps can read. Files found on disk are looked up in MediaStore (file:// is refused by other apps). */
+    private Uri shareableUri(String uri, String path) {
+        Uri u = Uri.parse(uri);
+        if (!"file".equals(u.getScheme())) return u;
+        String p = path != null && !path.isEmpty() ? path : u.getPath();
+        Uri files = MediaStore.Files.getContentUri("external");
+        try (Cursor c = activity.getContentResolver().query(files, new String[]{MediaStore.MediaColumns._ID},
+                MediaStore.MediaColumns.DATA + "=?", new String[]{p}, null)) {
+            if (c != null && c.moveToFirst()) return ContentUris.withAppendedId(files, c.getLong(0));
+        } catch (Exception ignored) {
+        }
+        return u;
+    }
+
     @JavascriptInterface
     public void shareMedia(final String uri, String path, final String mime) {
         activity.runOnUiThread(() -> {
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType(mime == null || mime.isEmpty() ? "*/*" : mime);
-            send.putExtra(Intent.EXTRA_STREAM, Uri.parse(uri));
+            send.putExtra(Intent.EXTRA_STREAM, shareableUri(uri, path));
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             activity.startActivity(Intent.createChooser(send, "Share media"));
+        });
+    }
+
+    /** Opens the file with another app of the user's choice (Word, PDF reader, etc.). */
+    @JavascriptInterface
+    public void openWithExternal(final String uri, String path, final String mime) {
+        activity.runOnUiThread(() -> {
+            Intent v = new Intent(Intent.ACTION_VIEW);
+            v.setDataAndType(shareableUri(uri, path), mime == null || mime.isEmpty() ? "*/*" : mime);
+            v.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            activity.startActivity(Intent.createChooser(v, "Open with"));
         });
     }
 

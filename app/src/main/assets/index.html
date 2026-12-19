@@ -1276,6 +1276,24 @@
     .tf-icon { font-size: 2rem; line-height: 1; }
     .tf-name { color: #eef6ff; font-weight: 700; font-size: 0.85rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tf-stats { color: #9cb3d1; font-size: 0.7rem; line-height: 1.3; }
+    /* ===== v50: folder rows (full width, icon left, name and counts right) ===== */
+    .tray-cell.tray-folder-cell { grid-column: 1 / -1 !important; width: 100% !important; height: auto !important; min-height: 0 !important; padding: 0 !important; aspect-ratio: auto !important; clip-path: none !important; display: block !important; }
+    .tray-folder-card { flex-direction: row !important; justify-content: flex-start !important; align-items: center !important; text-align: left !important; height: auto !important; min-height: 64px !important; padding: 12px 14px !important; gap: 14px !important; width: 100%; box-sizing: border-box; }
+    .tf-icon { font-size: 1.8rem !important; flex: 0 0 auto; }
+    .tf-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+    .tf-name { font-size: 0.95rem !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tf-stats { white-space: normal !important; font-size: 0.78rem !important; }
+    /* ===== v50: Word rich editor and PDF zoom ===== */
+    .doc-rich { color: #e6f7ff; min-height: 60vh; outline: none; line-height: 1.5; font-size: 0.95rem; word-break: break-word; }
+    .doc-rich p { margin: 0 0 8px; white-space: pre-wrap; min-height: 1.5em; }
+    .doc-rich ul, .doc-rich ol { margin: 0 0 8px 22px; }
+    .doc-rich[contenteditable="true"] { caret-color: var(--accent); }
+    .doc-locked { color: #9cb3d1; font-style: italic; background: rgba(var(--accent-rgb),0.08); border-radius: 6px; padding: 4px 6px; margin: 0 0 8px; white-space: pre-wrap; }
+    .doc-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; border-bottom: 1px solid rgba(var(--accent-rgb),0.25); }
+    .doc-tools button, .doc-tools select, .doc-tools input { min-width: 34px; height: 34px; padding: 0 6px; border-radius: 8px; border: 1px solid rgba(var(--accent-rgb),0.45); background: #0b1324; color: #e6f7ff; font-size: 0.85rem; }
+    .doc-tools input[type=color] { width: 40px; padding: 2px; }
+    .doc-body.pdf-mode { touch-action: pan-x pan-y; }
+    #docZoomLabel { color: #cfe9ff; font-size: 0.8rem; min-width: 52px; }
     /* ===== v30: info, mind map, properties, aligned sort ===== */
     .tray-search-row { display: flex; gap: 8px; align-items: center; }
     .tray-search-row input { flex: 1; min-width: 0; width: auto; }
@@ -1599,10 +1617,15 @@
       <button id="docClose" type="button" title="Close">✕</button>
       <span id="docTitle" class="doc-title">Document</span>
       <button id="docShare" type="button" title="Open in another app">📤</button>
+      <button id="docZoomOut" type="button" title="Zoom out" hidden>➖</button>
+      <button id="docZoomLabel" type="button" title="Actual size" hidden>100%</button>
+      <button id="docZoomIn" type="button" title="Zoom in" hidden>➕</button>
+      <button id="docOpen" type="button" title="Open with another app">↗</button>
       <button id="docEditBtn" type="button" title="Edit">✏️</button>
       <button id="docSaveBtn" type="button" title="Save" hidden>💾</button>
     </div>
     <div id="docSheets" class="doc-sheets"></div>
+    <div id="docTools" class="doc-tools" hidden></div>
     <div id="docBody" class="doc-body"></div>
   </div>
 
@@ -2168,7 +2191,7 @@
     function makeFolderTile(f) {
       const cell = document.createElement('div');
       cell.className = 'tray-cell tray-folder-cell';
-      cell.innerHTML = '<div class="tray-folder-card"><div class="tf-icon">📁</div><div class="tf-name"></div><div class="tf-stats"></div></div>';
+      cell.innerHTML = '<div class="tray-folder-card"><div class="tf-icon">📁</div><div class="tf-text"><div class="tf-name"></div><div class="tf-stats"></div></div></div>';
       cell.querySelector('.tf-name').textContent = f.name;
       cell.querySelector('.tf-stats').textContent = `${f.folderCount} folders · ${f.fileCount} files · ${f.sizeFormatted}`;
       cell.onclick = () => browseInto(f.id, f.name);
@@ -2542,6 +2565,10 @@
       docState.item = item; docState.kind = kind; docState.editing = false; docState.model = null;
       $('docTitle').textContent = item.name || 'Document';
       $('docEditBtn').hidden = kind === 'legacy' || kind === 'pdf';
+      const isPdf = kind === 'pdf';
+      $('docZoomIn').hidden = $('docZoomOut').hidden = $('docZoomLabel').hidden = !isPdf;
+      $('docBody').classList.toggle('pdf-mode', isPdf);
+      if (!isPdf) docState.pdf = null;
       $('docSaveBtn').hidden = true;
       $('docSheets').innerHTML = '';
       $('docBody').innerHTML = '<div class="doc-status">Loading…</div>';
@@ -2563,7 +2590,7 @@
       if (kind === 'pdf') return loadPdf(path, uri);
       let r;
       if (kind === 'csv' || kind === 'text') { r = docCall('docReadText', path, uri); if (r.ok) docState.model = { text: r.text || '' }; }
-      else if (kind === 'docx') { r = docCall('docReadDocx', path, uri); if (r.ok) docState.model = { paras: r.paras || [] }; }
+      else if (kind === 'docx') { r = docCall('docReadDocxRich', path, uri); if (r.ok) docState.model = { blocks: r.paras || [] }; }
       else if (kind === 'xlsx') { r = docCall('docReadXlsx', path, uri); if (r.ok) docState.model = { sheets: r.sheets || [], cur: 0 }; }
       if (!r || !r.ok) {
         $('docBody').innerHTML = `<div class="doc-status">This file could not be opened: ${docEsc(r && r.error)}</div>`;
@@ -2578,13 +2605,16 @@
       if (!r.ok) { body.innerHTML = `<div class="doc-status">This PDF could not be opened: ${docEsc(r.error)}</div>`; return; }
       if (!r.pages) { body.innerHTML = '<div class="doc-status">This PDF has no pages.</div>'; return; }
       body.innerHTML = '';
-      const width = Math.min(1200, Math.round((window.innerWidth || 400) * 2));
-      const io = new IntersectionObserver(entries => {
+      const st = { scale: 1, io: null };
+      docState.pdf = st;
+      st.io = new IntersectionObserver(entries => {
         entries.forEach(en => {
           if (!en.isIntersecting) return;
-          io.unobserve(en.target);
-          const pr = docCall('pdfPageImage', path, uri, Number(en.target.dataset.page), width);
-          if (pr.ok) en.target.src = pr.url;
+          const img = en.target;
+          st.io.unobserve(img);
+          const w = Math.min(2000, Math.round(body.clientWidth * st.scale * 2)) || 1000;
+          const pr = docCall('pdfPageImage', path, uri, Number(img.dataset.page), w);
+          if (pr.ok) { img.src = pr.url; img.dataset.loaded = '1'; }
         });
       }, { root: body, rootMargin: '600px 0px' });
       for (let i = 0; i < r.pages; i++) {
@@ -2593,8 +2623,231 @@
         img.alt = '';
         img.dataset.page = String(i);
         body.appendChild(img);
-        io.observe(img);
+        st.io.observe(img);
       }
+      pdfSetLabel();
+    }
+
+    // PDF zoom: pinch, double tap, or the ➕ ➖ buttons (1x to 4x)
+    function pdfSetScale(s, rerender) {
+      const st = docState.pdf;
+      if (!st) return;
+      st.scale = Math.max(1, Math.min(4, s));
+      const body = $('docBody');
+      body.querySelectorAll('img.doc-page').forEach(img => { img.style.width = (st.scale * 100) + '%'; });
+      pdfSetLabel();
+      if (rerender) {
+        body.querySelectorAll('img.doc-page[data-loaded="1"]').forEach(img => {
+          img.removeAttribute('src');
+          img.dataset.loaded = '';
+          st.io.observe(img);
+        });
+      }
+    }
+    function pdfSetLabel() {
+      const st = docState.pdf;
+      $('docZoomLabel').textContent = st ? Math.round(st.scale * 100) + '%' : '';
+    }
+    (function pdfGestures() {
+      const body = $('docBody');
+      const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+      let d0 = 0, s0 = 1, pinching = false, lastTap = 0;
+      body.addEventListener('touchstart', e => {
+        if (!docState.pdf) return;
+        if (e.touches.length === 2) { pinching = true; d0 = dist(e.touches); s0 = docState.pdf.scale; }
+      }, { passive: true });
+      body.addEventListener('touchmove', e => {
+        if (!docState.pdf || !pinching || e.touches.length !== 2 || !d0) return;
+        pdfSetScale(s0 * dist(e.touches) / d0, false);
+      }, { passive: true });
+      body.addEventListener('touchend', e => {
+        const st = docState.pdf;
+        if (!st) return;
+        if (pinching) {
+          if (e.touches.length < 2) { pinching = false; pdfSetScale(st.scale, true); }
+          return;
+        }
+        if (e.touches.length) return;
+        const now = Date.now();
+        if (now - lastTap < 300) { lastTap = 0; pdfSetScale(st.scale > 1 ? 1 : 2, true); }
+        else lastTap = now;
+      });
+    })();
+    $('docZoomIn').onclick = () => { if (docState.pdf) pdfSetScale(docState.pdf.scale * 1.25, true); };
+    $('docZoomOut').onclick = () => { if (docState.pdf) pdfSetScale(docState.pdf.scale / 1.25, true); };
+    $('docZoomLabel').onclick = () => { if (docState.pdf) pdfSetScale(1, true); };
+
+    // Word: rich text editor (contentEditable). Paragraph settings are kept; locked blocks are not changed.
+    const DOC_MIME = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', csv: 'text/csv', txt: 'text/plain', doc: 'application/msword', xls: 'application/vnd.ms-excel' };
+    function docMime(item) { return item.mime && item.mime !== 'application/octet-stream' ? item.mime : (DOC_MIME[docExt(item)] || '*/*'); }
+    function hexOf(c) {
+      if (!c) return '';
+      if (c[0] === '#') { const h = c.slice(1); return (h.length === 3 ? h.split('').map(x => x + x).join('') : h).toUpperCase(); }
+      const m = String(c).match(/\d+/g);
+      if (!m || m.length < 3) return '';
+      return m.slice(0, 3).map(n => Number(n).toString(16).padStart(2, '0')).join('').toUpperCase();
+    }
+    function alignOf(el) {
+      const a = el.style && el.style.textAlign;
+      return ({ left: 'left', center: 'center', right: 'right', justify: 'both' })[a] || '';
+    }
+    function appendRunEl(p, r) {
+      String(r.t || '').split('\n').forEach((txt, idx) => {
+        if (idx > 0) p.appendChild(document.createElement('br'));
+        if (!txt) return;
+        const span = document.createElement('span');
+        span.textContent = txt;
+        if (r.b) span.style.fontWeight = 'bold';
+        if (r.i) span.style.fontStyle = 'italic';
+        const deco = [r.u ? 'underline' : '', r.s ? 'line-through' : ''].filter(Boolean).join(' ');
+        if (deco) span.style.textDecoration = deco;
+        if (r.sz) span.style.fontSize = r.sz + 'pt';
+        if (r.c) span.style.color = '#' + r.c;
+        if (r.f) span.style.fontFamily = r.f;
+        p.appendChild(span);
+      });
+    }
+    function renderRich() {
+      const body = $('docBody'), blocks = docState.model.blocks || [];
+      body.innerHTML = '';
+      const root = document.createElement('div');
+      root.id = 'docRich';
+      root.className = 'doc-rich';
+      root.contentEditable = docState.editing ? 'true' : 'false';
+      blocks.forEach((b, k) => {
+        const srcIdx = b.src !== undefined ? b.src : k;
+        if (b.keep || b.type === 'tbl') {
+          const el = document.createElement(b.type === 'tbl' ? 'div' : 'p');
+          el.className = 'doc-locked';
+          el.contentEditable = 'false';
+          el.dataset.src = String(srcIdx);
+          el.dataset.keep = '1';
+          el.dataset.type = b.type || 'p';
+          el.textContent = b.text || '[Picture]';
+          root.appendChild(el);
+          return;
+        }
+        const p = document.createElement('p');
+        p.dataset.src = String(srcIdx);
+        if (b.align) p.style.textAlign = ({ left: 'left', center: 'center', right: 'right', both: 'justify' })[b.align] || '';
+        (b.runs || []).forEach(r => appendRunEl(p, r));
+        if (!p.childNodes.length) p.appendChild(document.createElement('br'));
+        root.appendChild(p);
+      });
+      body.appendChild(root);
+    }
+    function walkRuns(node, fmt, runs) {
+      node.childNodes.forEach(ch => {
+        if (ch.nodeType === 3) { if (ch.nodeValue) runs.push(Object.assign({ t: ch.nodeValue }, fmt)); return; }
+        if (ch.nodeType !== 1) return;
+        if (ch.tagName === 'BR') { runs.push(Object.assign({ t: '\n' }, fmt)); return; }
+        const f = Object.assign({}, fmt);
+        const tag = ch.tagName;
+        if (tag === 'B' || tag === 'STRONG') f.b = true;
+        if (tag === 'I' || tag === 'EM') f.i = true;
+        if (tag === 'U') f.u = true;
+        if (tag === 'S' || tag === 'STRIKE' || tag === 'DEL') f.s = true;
+        if (tag === 'FONT' && ch.color) f.c = hexOf(ch.color);
+        const st = ch.style;
+        if (st) {
+          if (st.fontWeight === 'bold' || Number(st.fontWeight) >= 600) f.b = true;
+          if (st.fontStyle === 'italic') f.i = true;
+          if (st.textDecoration && st.textDecoration.indexOf('underline') >= 0) f.u = true;
+          if (st.textDecoration && st.textDecoration.indexOf('line-through') >= 0) f.s = true;
+          if (st.fontSize && /pt$/.test(st.fontSize)) f.sz = parseFloat(st.fontSize);
+          else if (st.fontSize && /px$/.test(st.fontSize)) f.sz = Math.round(parseFloat(st.fontSize) * 0.75 * 10) / 10;
+          if (st.color) f.c = hexOf(st.color);
+          if (st.fontFamily) f.f = st.fontFamily.split(',')[0].replace(/["']/g, '').trim();
+        }
+        walkRuns(ch, f, runs);
+      });
+    }
+    function collectRich() {
+      const root = $('docRich');
+      const out = [];
+      if (!root) return out;
+      root.childNodes.forEach(node => {
+        if (node.nodeType === 3) {
+          if (node.nodeValue.trim()) out.push({ src: -1, keep: false, type: 'p', align: '', runs: [{ t: node.nodeValue }] });
+          return;
+        }
+        if (node.nodeType !== 1) return;
+        if (node.dataset.keep === '1') { out.push({ src: Number(node.dataset.src), keep: true, type: node.dataset.type || 'p' }); return; }
+        if (node.tagName === 'UL' || node.tagName === 'OL') {
+          let n = 0;
+          node.querySelectorAll(':scope > li').forEach(li => {
+            n++;
+            const runs = [{ t: node.tagName === 'UL' ? '• ' : n + '. ' }];
+            walkRuns(li, {}, runs);
+            out.push({ src: -1, keep: false, type: 'p', align: '', runs });
+          });
+          return;
+        }
+        const base = /^H[1-3]$/.test(node.tagName) ? { b: true, sz: ({ H1: 18, H2: 15, H3: 13 })[node.tagName] } : {};
+        const runs = [];
+        walkRuns(node, base, runs);
+        out.push({ src: node.dataset.src !== undefined ? Number(node.dataset.src) : -1, keep: false, type: 'p', align: alignOf(node), runs });
+      });
+      return out;
+    }
+    function syncRich() {
+      if (!docState.model || !$('docRich')) return;
+      const old = docState.model.blocks || [];
+      const data = collectRich();
+      data.forEach(e => { if (e.keep && e.src >= 0 && old[e.src]) e.text = old[e.src].text; });
+      docState.model.blocks = data;
+    }
+    function applyStyle(prop, value) {
+      const root = $('docRich'), sel = window.getSelection();
+      if (!root || !sel || !sel.rangeCount) return;
+      const range = sel.getRangeAt(0);
+      if (range.collapsed || !root.contains(range.commonAncestorContainer)) return;
+      const span = document.createElement('span');
+      span.style[prop] = value;
+      span.appendChild(range.extractContents());
+      range.insertNode(span);
+      const r2 = document.createRange();
+      r2.selectNodeContents(span);
+      sel.removeAllRanges();
+      sel.addRange(r2);
+    }
+    function buildRichTools() {
+      const t = $('docTools');
+      const sizes = [9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36].map(n => `<option value="${n}"${n === 11 ? ' selected' : ''}>${n} pt</option>`).join('');
+      const fonts = ['Arial', 'Calibri', 'Times New Roman', 'Georgia', 'Courier New', 'Verdana'].map(f => `<option>${f}</option>`).join('');
+      t.innerHTML = `
+        <button type="button" data-cmd="undo" title="Undo">↶</button>
+        <button type="button" data-cmd="redo" title="Redo">↷</button>
+        <button type="button" data-cmd="bold" title="Bold"><b>B</b></button>
+        <button type="button" data-cmd="italic" title="Italic"><i>I</i></button>
+        <button type="button" data-cmd="underline" title="Underline"><u>U</u></button>
+        <button type="button" data-cmd="strikeThrough" title="Strikethrough"><s>S</s></button>
+        <select data-style="fontSize" title="Size">${sizes}</select>
+        <select data-style="fontFamily" title="Font">${fonts}</select>
+        <input type="color" data-color value="#000000" title="Colour">
+        <button type="button" data-cmd="justifyLeft" title="Align left">⇤</button>
+        <button type="button" data-cmd="justifyCenter" title="Centre">≡</button>
+        <button type="button" data-cmd="justifyRight" title="Align right">⇥</button>
+        <button type="button" data-cmd="justifyFull" title="Justify">☰</button>
+        <button type="button" data-cmd="insertUnorderedList" title="Bullets">•</button>
+        <button type="button" data-cmd="insertOrderedList" title="Numbered list">1.</button>
+        <button type="button" data-block="h1" title="Heading">H1</button>
+        <button type="button" data-block="h2" title="Sub-heading">H2</button>
+        <button type="button" data-block="p" title="Normal text">¶</button>
+        <button type="button" data-cmd="removeFormat" title="Clear formatting">⌫</button>`;
+      // keep the text selection when a toolbar button is pressed
+      t.addEventListener('mousedown', e => { if (!['SELECT', 'INPUT'].includes(e.target.tagName)) e.preventDefault(); });
+      t.addEventListener('click', e => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.dataset.cmd) document.execCommand(b.dataset.cmd, false, null);
+        else if (b.dataset.block) document.execCommand('formatBlock', false, '<' + b.dataset.block + '>');
+      });
+      t.addEventListener('change', e => {
+        const el = e.target;
+        if (el.dataset.style) applyStyle(el.dataset.style, el.dataset.style === 'fontSize' ? el.value + 'pt' : el.value);
+      });
+      t.querySelector('input[data-color]').addEventListener('input', e => applyStyle('color', e.target.value));
     }
 
     function renderDoc() {
@@ -2604,6 +2857,13 @@
       $('docEditBtn').title = docState.editing ? 'Read' : 'Edit';
       $('docSheets').innerHTML = '';
       if (!m) return;
+      if (docState.kind === 'docx') {
+        $('docTools').hidden = !docState.editing;
+        if (!$('docTools').innerHTML) buildRichTools();
+        renderRich();
+        return;
+      }
+      $('docTools').hidden = true;
       if (docState.kind === 'xlsx') {
         $('docSheets').innerHTML = m.sheets.map((s, i) =>
           `<button type="button" data-sheet="${i}" class="${i === m.cur ? 'active' : ''}">${docEsc(s.name)}</button>`).join('');
@@ -2645,6 +2905,7 @@
     }
 
     function syncDocEditor() {
+      if (docState.kind === 'docx') { syncRich(); return; }
       const ta = $('docText');
       if (!ta || !docState.model) return;
       if (docState.kind === 'docx') docState.model.paras = ta.value.split('\n');
@@ -2658,7 +2919,7 @@
       const ta = $('docText');
       let r;
       if (docState.kind === 'csv' || docState.kind === 'text') r = docCall('docSaveText', path, uri, ta ? ta.value : docState.model.text);
-      else if (docState.kind === 'docx') r = docCall('docSaveDocx', path, uri, ta ? ta.value : docState.model.paras.join('\n'));
+      else if (docState.kind === 'docx') r = docCall('docSaveDocxRich', path, uri, JSON.stringify({ paras: collectRich() }));
       else if (docState.kind === 'xlsx') {
         const sheets = docState.model.sheets.map(s => ({ name: s.name, rows: s.rows.map(row => Array.from(row, v => (v == null ? '' : String(v)))) }));
         r = docCall('docSaveXlsx', path, uri, JSON.stringify(sheets));
@@ -2673,7 +2934,8 @@
       $('docModal').classList.remove('open');
       $('docBody').innerHTML = '';
       $('docSheets').innerHTML = '';
-      docState.item = null; docState.model = null; docState.editing = false;
+      if (docState.pdf && docState.pdf.io) docState.pdf.io.disconnect();
+      docState.item = null; docState.model = null; docState.editing = false; docState.pdf = null;
       popLayer('doc');
     };
     $('docEditBtn').onclick = () => {
@@ -2687,7 +2949,16 @@
       if (!it) return;
       try {
         if (window.AndroidDirectStorage && typeof AndroidDirectStorage.shareMedia === 'function') {
-          AndroidDirectStorage.shareMedia(it.contentUri || it.url, it.path || '', it.mime || '*/*');
+          AndroidDirectStorage.shareMedia(it.contentUri || it.url, it.path || '', docMime(it));
+        }
+      } catch (e) {}
+    };
+    $('docOpen').onclick = () => {
+      const it = docState.item;
+      if (!it) return;
+      try {
+        if (window.AndroidDirectStorage && typeof AndroidDirectStorage.openWithExternal === 'function') {
+          AndroidDirectStorage.openWithExternal(it.contentUri || it.url, it.path || '', docMime(it));
         }
       } catch (e) {}
     };
