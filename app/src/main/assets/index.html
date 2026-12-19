@@ -1416,6 +1416,22 @@
       border-radius:0 14px 14px 0; transition:opacity .15s; }
     .edge-hi.right { left:auto; right:0; border-radius:14px 0 0 14px; }
     .tray-folder-row.selected { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.25); box-shadow: 0 0 14px var(--accent-glow); }
+    .zip-head { font-size: 14px; color: #333; margin-bottom: 8px; }
+    .zip-extract { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+    .zip-extract select { flex: 1; min-width: 160px; padding: 8px; border-radius: 8px; font-size: 14px; }
+    .zip-ok { padding: 8px 14px; border-radius: 8px; border: 1px solid #4f46e5; background: #4f46e5; color: #fff; font-weight: 600; }
+    .zip-status { font-size: 13px; color: #555; min-height: 18px; }
+    .zip-list { border-top: 1px solid #ddd; margin-top: 8px; }
+    .zip-row-i { display: flex; justify-content: space-between; gap: 8px; padding: 6px 2px; border-bottom: 1px solid #eee; font-size: 13px; word-break: break-all; }
+    .zip-row-i span:last-child { color: #777; white-space: nowrap; }
+    .html-card { padding: 16px; color: #222; }
+    .html-open-btn { margin-top: 10px; font-size: 16px; padding: 12px 18px; }
+    .zip-modal { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.6); z-index: 99999; }
+    .zip-modal.open { display: flex; }
+    .zip-card { background: #fff; color: #111; border-radius: 14px; padding: 16px; width: min(92vw, 380px); }
+    .zip-input { width: 100%; padding: 10px; font-size: 16px; border: 1px solid #ccc; border-radius: 8px; box-sizing: border-box; margin: 10px 0; }
+    .zip-row { display: flex; gap: 8px; justify-content: flex-end; }
+    .zip-row button { padding: 8px 14px; border-radius: 8px; border: 1px solid #bbb; background: #f4f4f4; }
     .html-preview { display: block; width: 100%; min-height: 75vh; border: 0; border-radius: 8px; background: #fff; }
     .pp-deck { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 10px 8px 24px; background: #2b2b2b; }
     .pp-slide { position: relative; overflow: hidden; flex-shrink: 0; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
@@ -1581,6 +1597,7 @@
           <button class="del-dd-opt" id="actCopyToBtn" type="button">📋 Copy To Folder...</button>
           <button class="del-dd-opt" id="actMoveToBtn" type="button">✂️ Move To Folder...</button>
           <button class="del-dd-opt" id="actNewFolderBtn" type="button">📁 Create New Folder</button>
+          <button class="del-dd-opt" id="actZipBtn" type="button">🗜 Compress to ZIP</button>
           <button class="del-dd-opt danger" id="actDeleteBtn" type="button">🗑 Delete Selected</button>
         </div>
       </div>
@@ -2748,7 +2765,7 @@
     };
     // ===== Documents: reader and editor (PDF, Word, Excel, CSV, text) =====
     const docState = { item: null, kind: '', editing: false, model: null, view: 'normal' };
-    const DOC_KIND_BY_EXT = { pdf: 'pdf', docx: 'docx', xlsx: 'xlsx', csv: 'csv', txt: 'text', pptx: 'pptx', ppt: 'pptx', html: 'html', htm: 'html' };
+    const DOC_KIND_BY_EXT = { pdf: 'pdf', docx: 'docx', xlsx: 'xlsx', csv: 'csv', txt: 'text', pptx: 'pptx', ppt: 'pptx', html: 'html', htm: 'html', zip: 'zip' };
     function docExt(item) { return String((item && item.name) || '').split('.').pop().toLowerCase(); }
     function docEsc(s) {
       return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -2799,7 +2816,7 @@
       docState.item = item; docState.kind = kind; docState.editing = false; docState.model = null; docState.view = 'normal';
       renderViewBar(kind);
       $('docTitle').textContent = item.name || 'Document';
-      $('docEditBtn').hidden = kind === 'legacy' || kind === 'pdf' || kind === 'pptx';
+      $('docEditBtn').hidden = kind === 'legacy' || kind === 'pdf' || kind === 'pptx' || kind === 'zip';
       const isPdf = kind === 'pdf';
       $('docZoomIn').hidden = $('docZoomOut').hidden = $('docZoomLabel').hidden = !isPdf;
       $('docBody').classList.toggle('pdf-mode', isPdf);
@@ -2887,6 +2904,55 @@
       return d;
     }
 
+    function loadZip(path, uri) {
+      const body = $('docBody');
+      const r = docCall('zipList', path, uri);
+      if (!r.ok) { body.innerHTML = `<div class="doc-status">${docEsc(r.error || 'Could not read this ZIP file.')}</div>`; return; }
+      const dest = docCall('zipDestinations', path);
+      const folders = dest.ok ? dest.folders : [];
+      const entries = r.entries || [];
+      const fileCount = entries.filter(e => !e.dir).length;
+      const fmt = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B';
+      let html = `<div class="zip-head"><b>${fileCount} file(s)</b> · ${fmt(r.size || 0)} unpacked</div>`;
+      html += `<div class="zip-extract"><select id="zipDest">`;
+      folders.forEach(f => { html += `<option value="${docEsc(f.path)}">${docEsc(f.label)}</option>`; });
+      html += `</select><button type="button" id="zipExtractBtn" class="zip-ok">Extract</button></div><div id="zipStatus" class="zip-status"></div>`;
+      html += '<div class="zip-list">' + entries.slice(0, 500).map(e => `<div class="zip-row-i"><span>${e.dir ? '📁' : '📄'} ${docEsc(e.name)}</span><span>${e.dir ? '' : fmt(e.size)}</span></div>`).join('') + '</div>';
+      if (entries.length > 500) html += `<div class="doc-status">…and ${entries.length - 500} more</div>`;
+      body.innerHTML = html;
+      $('zipExtractBtn').onclick = () => {
+        $('zipStatus').textContent = 'Extracting…';
+        const x = docCall('zipExtract', path, uri, $('zipDest').value);
+        if (x.ok) { $('zipStatus').textContent = `Extracted ${x.count} file(s) to ${x.dest}`; refreshFilesNow(); }
+        else $('zipStatus').textContent = x.error || 'Could not extract this ZIP.';
+      };
+    }
+
+    function askZipName(n) {
+      return new Promise(resolve => {
+        let m = document.getElementById('zipNameModal');
+        if (!m) {
+          m = document.createElement('div');
+          m.id = 'zipNameModal';
+          m.className = 'zip-modal';
+          m.innerHTML = '<div class="zip-card"><div class="zip-title"></div><input id="zipNameInput" class="zip-input" type="text" spellcheck="false"><div class="zip-row"><button id="zipNameCancel" type="button">Cancel</button><button id="zipNameOk" type="button" class="zip-ok">Create ZIP</button></div></div>';
+          document.body.appendChild(m);
+        }
+        m.querySelector('.zip-title').textContent = `Compress ${n} item(s) to a ZIP file`;
+        const inp = document.getElementById('zipNameInput');
+        inp.value = 'Archive ' + new Date().toISOString().slice(0, 10);
+        m.classList.add('open');
+        const done = v => {
+          m.classList.remove('open');
+          document.getElementById('zipNameOk').onclick = null;
+          document.getElementById('zipNameCancel').onclick = null;
+          resolve(v);
+        };
+        document.getElementById('zipNameOk').onclick = () => done(inp.value.trim() || null);
+        document.getElementById('zipNameCancel').onclick = () => done(null);
+      });
+    }
+
     function loadDoc() {
       const it = docState.item;
       if (!it) return;
@@ -2897,6 +2963,7 @@
         return;
       }
       if (kind === 'pdf') return loadPdf(path, uri);
+      if (kind === 'zip') return loadZip(path, uri);
       if (kind === 'pptx') {
         // Slides drawn as they are in the file (theme colours, pictures, text). View only
         const c = docCall('pptxModel', path, uri);
@@ -3191,13 +3258,11 @@
         return;
       }
       if (docState.kind === 'html' && !docState.editing) {
-        // The page as it is shown in a browser (its scripts run, but it cannot reach the app)
-        const frame = document.createElement('iframe');
-        frame.className = 'html-preview';
-        frame.setAttribute('sandbox', 'allow-scripts allow-forms');
-        frame.srcdoc = m.text || '';
-        body.innerHTML = '';
-        body.appendChild(frame);
+        body.innerHTML = `<div class="html-card"><div class="zip-head">${docEsc(docState.item.name)}</div><p>The page opens full screen. Links open in Chrome, where sign-in works. Tap ✏️ to see or edit the source.</p><button type="button" class="zip-ok html-open-btn" id="htmlOpenBtn">⛶ Open full page</button></div>`;
+        $('htmlOpenBtn').onclick = () => {
+          const [p, u] = docPathUri(docState.item);
+          try { window.AndroidDirectStorage.openHtmlPage(p, u); } catch (e) { showDelToast('Open this in the Media Studio Pro app'); }
+        };
         return;
       }
       if (docState.editing) {
@@ -3826,7 +3891,7 @@
 
         if (item.type === 'doc' || item.type === 'file') {
           const dext = docExt(item);
-          const dglyph = { pdf: '📕', docx: '📘', doc: '📘', xlsx: '📗', xls: '📗', csv: '📗', txt: '📄', pptx: '📊', ppt: '📊', html: '🌐', htm: '🌐' }[dext] || (item.type === 'file' ? '📎' : '📄');
+          const dglyph = { pdf: '📕', docx: '📘', doc: '📘', xlsx: '📗', xls: '📗', csv: '📗', txt: '📄', pptx: '📊', ppt: '📊', html: '🌐', htm: '🌐', zip: '🗜' }[dext] || (item.type === 'file' ? '📎' : '📄');
           inner.classList.add('audio-tile');
           inner.innerHTML = '<span class="audio-glyph"></span><span class="audio-ext"></span>';
           inner.querySelector('.audio-glyph').textContent = dglyph;
@@ -4767,6 +4832,34 @@
         }
       }
     }
+
+    $('actZipBtn').onclick = async () => {
+      $('deleteActionDropdown').classList.remove('open');
+      const picked = Array.from(state.selectedIndices).sort((a, b) => a - b).map(i => state.items[i]).filter(Boolean);
+      const folders = Array.from(state.selectedFolders || []);
+      if (!picked.length && !folders.length) return;
+      const first = picked.length ? picked[0].path : folders[0];
+      const outDir = first ? first.replace(/\/[^\/]*$/, '') : '';
+      const name = await askZipName(picked.length + folders.length);
+      if (!name) return;
+      const items = [
+        ...picked.map(it => ({ path: it.path || '', uri: it.contentUri || it.url || '', name: it.name, folder: false })),
+        ...folders.map(p => ({ path: p, uri: '', name: p.split('/').pop(), folder: true }))
+      ];
+      const r = docCall('zipSelection', JSON.stringify(items), outDir, name);
+      if (r.ok) {
+        state.selectedIndices.clear();
+        state.selectedFolders = new Set();
+        state.selectMode = false;
+        $('traySelectToggleBtn').textContent = '☑ Select';
+        updateTraySelectionBar();
+        renderTrayItems();
+        showDelToast(`Created ${r.name} (${r.count} item(s))`);
+        refreshFilesNow();
+      } else {
+        showDelToast(r.error || 'Could not create the ZIP');
+      }
+    };
 
     $('actDeleteBtn').onclick = async () => {
       $('deleteActionDropdown').classList.remove('open');

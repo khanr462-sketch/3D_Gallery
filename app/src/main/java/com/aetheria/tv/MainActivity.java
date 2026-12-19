@@ -2878,6 +2878,60 @@ public static class StorageBridge {
         });
     }
 
+    /** ZIP: the entries inside a ZIP file, for the list in the viewer. */
+    @JavascriptInterface
+    public String zipList(String path, String uri) {
+        try {
+            return docOk(ArchiveOps.list(ArchiveOps.workFile(activity, path, uri, "list.zip")));
+        } catch (Exception e) {
+            return docErr(e);
+        }
+    }
+
+    @JavascriptInterface
+    public String zipDestinations(String path) {
+        try {
+            File here = path == null || path.isEmpty() ? null : new File(path).getParentFile();
+            return docOk(ArchiveOps.destinations(here));
+        } catch (Exception e) {
+            return docErr(e);
+        }
+    }
+
+    @JavascriptInterface
+    public String zipExtract(String path, String uri, String destPath) {
+        try {
+            File zip = ArchiveOps.workFile(activity, path, uri, "extract.zip");
+            File dest = destPath == null || destPath.isEmpty()
+                    ? new File(Environment.getExternalStorageDirectory(), "Download") : new File(destPath);
+            return docOk(ArchiveOps.extract(activity, zip, dest));
+        } catch (Exception e) {
+            return docErr(e);
+        }
+    }
+
+    @JavascriptInterface
+    public String zipSelection(String itemsJson, String outDir, String name) {
+        try {
+            File out = outDir == null || outDir.isEmpty()
+                    ? new File(Environment.getExternalStorageDirectory(), "Download") : new File(outDir);
+            return docOk(ArchiveOps.zipSelection(activity, new JSONArray(itemsJson), out, name));
+        } catch (Exception e) {
+            return docErr(e);
+        }
+    }
+
+    /** Opens an HTML file full screen in its own window. */
+    @JavascriptInterface
+    public void openHtmlPage(final String path, final String uri) {
+        activity.runOnUiThread(() -> {
+            Intent i = new Intent(activity, HtmlPageActivity.class);
+            i.putExtra("path", path == null ? "" : path);
+            i.putExtra("uri", uri == null ? "" : uri);
+            activity.startActivity(i);
+        });
+    }
+
     /** Full-screen video: hides the status and navigation bars (on) or restores them (off). */
     @JavascriptInterface
     public void setImmersive(final boolean on) {
@@ -2970,7 +3024,7 @@ public static class StorageBridge {
         return out;
     }
 
-    private static final String[] DOC_EXTS = {".pdf", ".docx", ".xlsx", ".csv", ".txt", ".doc", ".xls", ".pptx", ".ppt", ".html", ".htm"};
+    private static final String[] DOC_EXTS = {".pdf", ".docx", ".xlsx", ".csv", ".txt", ".doc", ".xls", ".pptx", ".ppt", ".html", ".htm", ".zip"};
 
     /** Documents: PDF, Word, Excel, CSV and text. Found by walking the folders, so folders with only documents show too. */
     /** Documents found by the last full scan; folder opens reuse it instead of walking the storage again. */
