@@ -2168,41 +2168,45 @@ public static class StorageBridge {
     }
 
     /**
-     * Takes a JSON array of {"uri": "..."} and returns a JSON array of booleans.
-     * On Android 11+ all files go into ONE system delete prompt, so the user
-     * confirms once for the whole selection; results arrive afterwards via refreshAfterDelete().
+     * Takes a JSON array of {"uri": "...", "path": "..."} and returns a JSON array of booleans.
+     * With All files access the file is deleted directly by its path (no prompt needed).
+     * Only items that cannot be deleted that way go to ONE system delete prompt; their
+     * results arrive afterwards via refreshAfterDelete().
      */
     @JavascriptInterface
     public String deleteMediaBatch(String json) {
-        List<Uri> uris = new ArrayList<>();
-        int n;
+        JSONArray results = new JSONArray();
+        List<Uri> needPrompt = new ArrayList<>();
         try {
             JSONArray arr = new JSONArray(json);
-            n = arr.length();
-            for (int i = 0; i < n; i++) {
-                uris.add(Uri.parse(arr.getJSONObject(i).getString("uri")));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                String uri = o.optString("uri", "");
+                String path = o.optString("path", "");
+                boolean ok = deleteDirect(path, uri);
+                results.put(ok);
+                if (!ok && uri.startsWith("content://")) needPrompt.add(Uri.parse(uri));
             }
         } catch (JSONException e) {
             return "[]";
         }
-
-        JSONArray results = new JSONArray();
-        if (Build.VERSION.SDK_INT >= 30) {
-            requestBatchDelete(uris);
-            for (int i = 0; i < n; i++) results.put(false);
-        } else {
-            ContentResolver cr = activity.getContentResolver();
-            for (Uri u : uris) {
-                boolean ok;
-                try {
-                    ok = cr.delete(u, null, null) > 0;
-                } catch (Exception e) {
-                    ok = false;
-                }
-                results.put(ok);
-            }
-        }
+        if (!needPrompt.isEmpty()) requestBatchDelete(needPrompt);
         return results.toString();
+    }
+
+    /** Deletes one file by its path (All files access), then removes its MediaStore row. */
+    private boolean deleteDirect(String path, String uri) {
+        if (path == null || path.isEmpty() || !hasAllFilesAccess()) return false;
+        File f = new File(path);
+        if (!f.exists() || !f.delete()) return false;
+        try {
+            if (uri != null && uri.startsWith("content://")) {
+                activity.getContentResolver().delete(Uri.parse(uri), null, null);
+            }
+        } catch (Exception ignored) {
+        }
+        MediaScannerConnection.scanFile(activity, new String[]{path}, null, null);
+        return true;
     }
 
     private void requestBatchDelete(final List<Uri> uris) {
