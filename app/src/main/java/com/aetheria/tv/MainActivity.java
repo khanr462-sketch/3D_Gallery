@@ -889,25 +889,9 @@ public static class StorageBridge {
                 docCache = null;   // a new scan walks the documents again
                 List<Item> all = queryMedia(null);
 
-                LinkedHashMap<String, List<Item>> byBucket = new LinkedHashMap<>();
-                for (Item it : all) {
-                    byBucket.computeIfAbsent(it.bucketId, k -> new ArrayList<>()).add(it);
-                }
-                List<Map.Entry<String, List<Item>>> entries = new ArrayList<>(byBucket.entrySet());
-                entries.sort((a, b) -> b.getValue().size() - a.getValue().size());
-
-                JSONArray folders = new JSONArray();
-                for (Map.Entry<String, List<Item>> en : entries) {
-                    List<Item> list = en.getValue();
-                    long total = 0;
-                    for (Item it : list) total += it.size;
-                    JSONObject f = new JSONObject();
-                    f.put("id", en.getKey());
-                    f.put("name", list.get(0).bucketName);
-                    f.put("count", list.size());
-                    f.put("sizeFormatted", formatSize(total));
-                    folders.put(f);
-                }
+                allItemsCache = all;
+                // Main folders = the folders directly under storage, each with its folder, file and size totals
+                JSONArray folders = buildBrowse(rootPath()).getJSONArray("folders");
 
                 JSONArray recent = new JSONArray();
                 int limit = Math.min(all.size(), 300);
@@ -922,6 +906,78 @@ public static class StorageBridge {
             }
             activity.evaluate("window.onDirectStorageScanned && window.onDirectStorageScanned()");
         }).start();
+    }
+
+    // ---------- Folder levels ----------
+
+    private volatile List<Item> allItemsCache = new ArrayList<>();
+    private volatile String browseJson = "{}";
+
+    private static String rootPath() {
+        return Environment.getExternalStorageDirectory().getAbsolutePath();
+    }
+
+    /** One folder level: its subfolders (with folder, file and size totals) and the media and documents directly in it. */
+    private JSONObject buildBrowse(String dirPath) throws JSONException {
+        String dir = dirPath == null || dirPath.isEmpty() ? rootPath() : dirPath;
+        if (dir.length() > 1 && dir.endsWith("/")) dir = dir.substring(0, dir.length() - 1);
+        String prefix = dir + "/";
+        Map<String, long[]> totals = new TreeMap<>();
+        Map<String, Set<String>> subs = new HashMap<>();
+        List<Item> direct = new ArrayList<>();
+        for (Item it : allItemsCache) {
+            String p = it.path == null ? "" : it.path;
+            if (!p.startsWith(prefix)) continue;
+            String[] parts = p.substring(prefix.length()).split("/");
+            if (parts.length == 1) {
+                direct.add(it);
+                continue;
+            }
+            long[] t = totals.get(parts[0]);
+            if (t == null) {
+                t = new long[2];
+                totals.put(parts[0], t);
+                subs.put(parts[0], new HashSet<String>());
+            }
+            t[0]++;
+            t[1] += it.size;
+            if (parts.length >= 3) subs.get(parts[0]).add(parts[1]);
+        }
+        JSONArray folders = new JSONArray();
+        for (Map.Entry<String, long[]> e : totals.entrySet()) {
+            long[] t = e.getValue();
+            JSONObject f = new JSONObject();
+            f.put("id", prefix + e.getKey());
+            f.put("name", e.getKey());
+            f.put("folderCount", subs.get(e.getKey()).size());
+            f.put("fileCount", t[0]);
+            f.put("count", t[0]);
+            f.put("sizeBytes", t[1]);
+            f.put("sizeFormatted", formatSize(t[1]));
+            folders.put(f);
+        }
+        JSONArray files = new JSONArray();
+        for (Item it : direct) files.put(toJson(it));
+        return new JSONObject().put("path", dir).put("folders", folders).put("files", files);
+    }
+
+    /** Loads one folder level in the background. An empty path means the storage root (main folders). */
+    @JavascriptInterface
+    public void browseFolderAsync(final String dirPath) {
+        new Thread(() -> {
+            try {
+                browseJson = buildBrowse(dirPath).toString();
+            } catch (Exception e) {
+                e.printStackTrace();
+                browseJson = "{}";
+            }
+            activity.evaluate("window.onDirectBrowseLoaded && window.onDirectBrowseLoaded()");
+        }).start();
+    }
+
+    @JavascriptInterface
+    public String getCachedBrowseJson() {
+        return browseJson;
     }
 
     @JavascriptInterface

@@ -1270,6 +1270,12 @@
     .doc-table input { width: 100%; box-sizing: border-box; background: transparent; color: #e6f7ff; border: 0; padding: 0; font: inherit; min-width: 80px; }
     .doc-table input:disabled { color: #9cb3d1; font-style: italic; }
     .doc-page { display: block; width: 100%; min-height: 60vh; margin: 0 0 12px; background: #fff; border-radius: 6px; }
+    /* ===== v49: folder levels: folder tiles with counts ===== */
+    .tray-folder-cell { cursor: pointer; }
+    .tray-folder-card { height: 100%; min-height: 110px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 10px 8px; border-radius: 14px; border: 1px solid rgba(var(--accent-rgb),0.45); background: rgba(6,14,28,0.85); text-align: center; }
+    .tf-icon { font-size: 2rem; line-height: 1; }
+    .tf-name { color: #eef6ff; font-weight: 700; font-size: 0.85rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tf-stats { color: #9cb3d1; font-size: 0.7rem; line-height: 1.3; }
     /* ===== v30: info, mind map, properties, aligned sort ===== */
     .tray-search-row { display: flex; gap: 8px; align-items: center; }
     .tray-search-row input { flex: 1; min-width: 0; width: auto; }
@@ -1877,6 +1883,12 @@
       const name = layers.pop();
       sentinel = false;
       if (name === undefined) return;
+      if (name === 'tray' && (state.browseStack || []).length) {
+        // Inside a folder: the hardware back goes up one level and the tray stays open
+        browseUp();
+        pushLayer('tray');
+        return;
+      }
       if (name === 'tray' && state.returnToFolders) {
         // Opened from the folder squares: back returns to the squares, not the stage
         state.returnToFolders = false;
@@ -2070,6 +2082,7 @@
         }
 
         $('storageEmptyState').style.display = 'none';
+        if (!state.activeFolderId && window.AndroidDirectStorage) browseTo('', 'Storage', false);
         if (!state.activeFolderId) {
           state.activeFolderName = `Folder (${state.folderMeta.length})`;
           $('activeFolderTitle').textContent = state.activeFolderName;
@@ -2121,6 +2134,64 @@
       };
     }
 
+    // ===== Folder levels: main folders, then subfolders, then files (folders always first) =====
+    function fmtBytes(b) {
+      b = Number(b) || 0;
+      if (b < 1024) return b + ' B';
+      if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+      if (b < 1073741824) return (b / 1048576).toFixed(1) + ' MB';
+      return (b / 1073741824).toFixed(2) + ' GB';
+    }
+    function browseTo(id, name, openTray) {
+      state.browseId = id; state.browseName = name; state.openTrayAfterBrowse = !!openTray;
+      if (window.AndroidDirectStorage) AndroidDirectStorage.browseFolderAsync(id);
+    }
+    function browseInto(id, name) {
+      state.browseStack = state.browseStack || [];
+      if (state.browseId !== undefined) state.browseStack.push({ id: state.browseId, name: state.browseName });
+      browseTo(id, name, false);
+    }
+    function browseUp() {
+      const prev = (state.browseStack || []).pop();
+      if (!prev) return false;
+      browseTo(prev.id, prev.name, false);
+      return true;
+    }
+    function updateTrayHeader() {
+      const b = state.browse;
+      const name = state.browseName || state.activeFolderName || 'Folder';
+      if (!b) { $('trayFolderTitle').textContent = `📁 ${name}`; return; }
+      const files = b.files.length + b.folders.reduce((a, f) => a + (Number(f.fileCount) || 0), 0);
+      const bytes = b.files.reduce((a, f) => a + (Number(f.sizeBytes) || 0), 0) + b.folders.reduce((a, f) => a + (Number(f.sizeBytes) || 0), 0);
+      $('trayFolderTitle').textContent = `📁 ${name} · ${b.folders.length} folders · ${files} files · ${fmtBytes(bytes)}`;
+    }
+    function makeFolderTile(f) {
+      const cell = document.createElement('div');
+      cell.className = 'tray-cell tray-folder-cell';
+      cell.innerHTML = '<div class="tray-folder-card"><div class="tf-icon">📁</div><div class="tf-name"></div><div class="tf-stats"></div></div>';
+      cell.querySelector('.tf-name').textContent = f.name;
+      cell.querySelector('.tf-stats').textContent = `${f.folderCount} folders · ${f.fileCount} files · ${f.sizeFormatted}`;
+      cell.onclick = () => browseInto(f.id, f.name);
+      return cell;
+    }
+    window.onDirectBrowseLoaded = function() {
+      const b = window.AndroidDirectStorage;
+      if (!b) return;
+      try {
+        const data = JSON.parse(b.getCachedBrowseJson() || '{}');
+        state.browse = { path: data.path || '', folders: data.folders || [], files: data.files || [] };
+        state.items = state.browse.files.map(mapStorageItem);
+        state.index = 0;
+        if (state.activeFolderId) {
+          $('activeFolderTitle').textContent = `${state.browseName} (${state.browse.files.length})`;
+          renderStage();
+        }
+        updateTrayHeader();
+        if (state.openTrayAfterBrowse) { state.openTrayAfterBrowse = false; openFolderTray(); }
+        else if ($('folderTrayOverlay').classList.contains('open')) renderTrayItems();
+      } catch (e) { console.error(e); }
+    };
+
     // Requirement 1: Clicking any folder in dropdown opens the Fullscreen Folder Content Tray
     function selectStorageFolder(folderObj, openTray = true) {
       if (!folderObj) return;
@@ -2142,10 +2213,8 @@
         return;
       }
 
-      if (window.AndroidDirectStorage) {
-        state.openTrayAfterLoad = openTray;
-        window.AndroidDirectStorage.loadFolderItemsAsync(folderObj.id);
-      }
+      state.browseStack = [];
+      browseTo(folderObj.id, folderObj.name, openTray);
     }
 
     function getAllFoldersCombined() {
@@ -2165,7 +2234,7 @@
       const html = allFolders.length ? allFolders.map((f, idx) => `
         <div class="folder-dd-item ${f.id === state.activeFolderId ? 'active' : ''}" onclick="pickFolderFromDropdown(${idx})">
           <span class="fdd-name">📁 ${f.name}</span>
-          <span class="fdd-meta">${f.count} files • ${f.sizeFormatted}</span>
+          <span class="fdd-meta">${f.folderCount != null ? f.folderCount + ' folders • ' : ''}${f.count} files • ${f.sizeFormatted}</span>
         </div>
       `).join('') : empty;
       $('folderDropdownPanel').innerHTML = html;
@@ -2186,7 +2255,7 @@
       state.selectMode = false;
       state.selectedIndices.clear();
       $('traySelectToggleBtn').textContent = '☑ Select';
-      $('trayFolderTitle').textContent = `📁 ${state.activeFolderName} (${state.items.length})`;
+      updateTrayHeader();
       updateTraySelectionBar();
       renderTrayItems();
       const ov = $('folderTrayOverlay');
@@ -2215,6 +2284,7 @@
     $('trayBackBtn').onclick = e => {
       e.stopPropagation();
       // Same as the phone's back: returns to the folder squares or the stage, whichever opened the tray
+      if ((state.browseStack || []).length && browseUp()) return;   // inside a folder: back goes up one level
       if (layers[layers.length - 1] === 'tray' && window.aetheriaBack()) return;
       closeFolderTray();
     };
@@ -3025,7 +3095,7 @@
       if (state.docsNeedReload) {
         state.docsNeedReload = false;
         autoScanStorage();
-        if (state.activeFolderId) { try { b.loadFolderItemsAsync(state.activeFolderId); } catch (e) {} }
+        if (state.browseId !== undefined) browseTo(state.browseId, state.browseName, false);
         setTimeout(() => { if (state.trayType === 'doc') renderTrayItems(); }, 1500);
         return;
       }
@@ -3048,7 +3118,10 @@
       makeImgObserver();
       renderPeopleStrip();
 
-      if (!state.items.length) {
+      // Folders first (sorted by name), then the files of this level
+      const subFolders = state.browse ? state.browse.folders.slice().sort((a, b) => a.name.localeCompare(b.name)) : [];
+      subFolders.forEach(f => grid.appendChild(makeFolderTile(f)));
+      if (!state.items.length && !subFolders.length) {
         grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:40px;color:#9cb3d1;">No items in this folder.</div>`;
         return;
       }
