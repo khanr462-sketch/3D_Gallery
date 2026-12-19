@@ -1858,8 +1858,8 @@
         <span class="chevron">▼</span>
       </button>
       <div class="menu-acc-body">
-        <label class="vis-row"><input id="hideDotChk" type="checkbox" /> Hide "." files and folders</label>
-        <label class="vis-row"><input id="hideEmptyChk" type="checkbox" /> Hide 0-byte files</label>
+        <label class="vis-row"><input id="hideDotChk" type="checkbox" /> Hide "." and "_" files and folders</label>
+        <label class="vis-row"><input id="hideEmptyChk" type="checkbox" /> Hide 0-byte files and empty folders</label>
       </div>
     </div>
 
@@ -2284,14 +2284,18 @@
       return cell;
     }
     // ===== File visibility, other files, folder selection =====
+    function hiddenName(n) { return n.startsWith('.') || n.startsWith('_'); }
     function visibleFile(item) {
       const n = String(item.name || '');
-      if (state.hideDot && n.startsWith('.')) return false;
+      if (state.hideDot && hiddenName(n)) return false;
       if (state.hideEmpty && item.sizeBytes === 0) return false;
       return true;
     }
     function visibleFolder(f) {
-      return !(state.hideDot && String(f.name || '').startsWith('.'));
+      const n = String(f.name || '');
+      if (state.hideDot && hiddenName(n)) return false;
+      if (state.hideEmpty && Number(f.fileCount) === 0) return false;   // folder with no files inside
+      return true;
     }
     function openOther(item) {
       if (window.AndroidDirectStorage && typeof AndroidDirectStorage.openWithExternal === 'function') {
@@ -2447,7 +2451,7 @@
         sizeFormatted: 'Custom',
         isCustom: true
       }));
-      return [...customList, ...state.folderMeta];
+      return [...customList, ...state.folderMeta.filter(visibleFolder)];
     }
 
     function renderFolderDropdown() {
@@ -5273,7 +5277,7 @@
     state.fgSort = 0;
     function renderFolderSquares() {
       const q = ($('fgSearch').value || '').trim().toLowerCase();
-      const list = (state.folderMeta || []).filter(f => !q || (f.name || '').toLowerCase().includes(q));
+      const list = (state.folderMeta || []).filter(visibleFolder).filter(f => !q || (f.name || '').toLowerCase().includes(q));
       list.sort(FG_SORTS[state.fgSort].fn);
       $('fgCount').textContent = list.length;
       $('fgSortBtn').textContent = FG_SORTS[state.fgSort].label;
