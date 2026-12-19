@@ -4025,7 +4025,7 @@
       };
     }
 
-    function stageList() {
+    function getCurrentList() {
       return (state.items || []).filter(it => it.type !== 'audio' && it.type !== 'doc');
     }
     // The stage shows photos only; videos, audio and documents open in their own players from the tray
