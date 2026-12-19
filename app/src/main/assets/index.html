@@ -1407,6 +1407,9 @@
       background:var(--edge-hi-col, #00f0ff); box-shadow:0 0 18px var(--edge-hi-col, #00f0ff);
       border-radius:0 14px 14px 0; transition:opacity .15s; }
     .edge-hi.right { left:auto; right:0; border-radius:14px 0 0 14px; }
+    .tray-folder-row.selected { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.25); box-shadow: 0 0 14px var(--accent-glow); }
+    .vis-row { display:flex; align-items:center; gap:10px; padding:8px 2px; color:#cfe9ff; font-size:.9rem; }
+    .vis-row input { width:18px; height:18px; }
 </style>
 </head>
 <body>
@@ -1536,6 +1539,7 @@
           <button type="button" class="type-opt" data-ttype="video">Videos</button>
           <button type="button" class="type-opt" data-ttype="audio">Audio</button>
           <button type="button" class="type-opt" data-ttype="doc">Documents</button>
+          <button type="button" class="type-opt" data-ttype="file">Other files</button>
         </div>
       </div>
       <button id="traySelectToggleBtn" type="button" style="display:none;"></button>
@@ -1844,6 +1848,18 @@
             <div class="custom-select-opt" data-val="double"><span>Double</span><span></span></div>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- Menu 8: File visibility -->
+    <div class="menu-accordion" data-menu="8">
+      <button class="menu-acc-header" type="button">
+        <span>8. File Visibility</span>
+        <span class="chevron">▼</span>
+      </button>
+      <div class="menu-acc-body">
+        <label class="vis-row"><input id="hideDotChk" type="checkbox" /> Hide "." files and folders</label>
+        <label class="vis-row"><input id="hideEmptyChk" type="checkbox" /> Hide 0-byte files</label>
       </div>
     </div>
 
@@ -2188,7 +2204,7 @@
         contentUri: raw.contentUri || raw.url || '',
         url: raw.url || raw.contentUri || '',
         thumb: raw.thumb || raw.url || '',
-        type: raw.isDoc ? 'doc' : (raw.isAudio ? 'audio' : (raw.isVideo ? 'video' : 'image')),
+        type: raw.isDoc ? 'doc' : (raw.isOther ? 'file' : (raw.isAudio ? 'audio' : (raw.isVideo ? 'video' : 'image'))),
         mime: raw.mime || (raw.isAudio ? 'audio/mpeg' : (raw.isVideo ? 'video/mp4' : 'image/jpeg')),
         sizeFormatted: raw.sizeFormatted || '',
         sizeBytes: typeof raw.sizeBytes === 'number' ? raw.sizeBytes : 0,
@@ -2208,6 +2224,7 @@
     }
     function browseTo(id, name, openTray) {
       state.browseId = id; state.browseName = name; state.openTrayAfterBrowse = !!openTray;
+      state.selectedFolders = new Set();
       if (window.AndroidDirectStorage) AndroidDirectStorage.browseFolderAsync(id);
     }
     function browseInto(id, name) {
@@ -2240,9 +2257,64 @@
       cell.innerHTML = '<div class="tf-icon">📁</div><div class="tf-text"><div class="tf-name"></div><div class="tf-stats"></div></div>';
       cell.querySelector('.tf-name').textContent = f.name;
       cell.querySelector('.tf-stats').textContent = `${f.folderCount} folders · ${f.fileCount} files · ${f.sizeFormatted}`;
-      cell.onclick = () => browseInto(f.id, f.name);
+      if (state.selectedFolders && state.selectedFolders.has(f.id)) cell.classList.add('selected');
+      cell.onclick = () => {
+        if (Date.now() - (state.lastHoldAt || 0) < 400) return;   // the tap after a 5-second hold does nothing
+        if (state.selectMode) { toggleFolderSelection(f.id, cell); return; }
+        browseInto(f.id, f.name);
+      };
+      let pressT = null;
+      const startPress = () => {
+        clearTimeout(pressT);
+        pressT = setTimeout(() => {
+          pressT = null;
+          state.lastHoldAt = Date.now();
+          state.selectMode = true;
+          toggleFolderSelection(f.id, cell);
+        }, 5000);
+      };
+      const endPress = () => clearTimeout(pressT);
+      cell.addEventListener('touchstart', startPress, { passive: true });
+      cell.addEventListener('touchend', endPress, { passive: true });
+      cell.addEventListener('touchmove', endPress, { passive: true });
+      cell.addEventListener('touchcancel', endPress, { passive: true });
+      cell.addEventListener('mousedown', e => { if (e.button === 0) startPress(); });
+      cell.addEventListener('mouseup', endPress);
+      cell.addEventListener('mouseleave', endPress);
       return cell;
     }
+    // ===== File visibility, other files, folder selection =====
+    function visibleFile(item) {
+      const n = String(item.name || '');
+      if (state.hideDot && n.startsWith('.')) return false;
+      if (state.hideEmpty && item.sizeBytes === 0) return false;
+      return true;
+    }
+    function visibleFolder(f) {
+      return !(state.hideDot && String(f.name || '').startsWith('.'));
+    }
+    function openOther(item) {
+      if (window.AndroidDirectStorage && typeof AndroidDirectStorage.openWithExternal === 'function') {
+        AndroidDirectStorage.openWithExternal(item.contentUri || item.url, item.path || '', item.mime || 'application/octet-stream');
+      }
+    }
+    function toggleFolderSelection(id, cell) {
+      state.selectedFolders = state.selectedFolders || new Set();
+      if (state.selectedFolders.has(id)) state.selectedFolders.delete(id);
+      else state.selectedFolders.add(id);
+      if (cell) cell.classList.toggle('selected', state.selectedFolders.has(id));
+      updateTraySelectionBar();
+    }
+    (function () {
+      const getFlag = (k, dflt) => { try { const v = localStorage.getItem(k); return v === null ? dflt : v !== '0'; } catch (e) { return dflt; } };
+      const setFlag = (k, v) => { try { localStorage.setItem(k, v ? '1' : '0'); } catch (e) {} };
+      state.hideDot = getFlag('aeth-hideDot', true);
+      state.hideEmpty = getFlag('aeth-hideEmpty', true);
+      const dc = $('hideDotChk'), ec = $('hideEmptyChk');
+      if (dc) { dc.checked = state.hideDot; dc.onchange = () => { state.hideDot = dc.checked; setFlag('aeth-hideDot', dc.checked); renderTrayItems(); }; }
+      if (ec) { ec.checked = state.hideEmpty; ec.onchange = () => { state.hideEmpty = ec.checked; setFlag('aeth-hideEmpty', ec.checked); renderTrayItems(); }; }
+    })();
+
     // ===== Folder path bar (the tree) =====
     function renderCrumbs() {
       const el = $('trayCrumbs');
@@ -2403,6 +2475,7 @@
     // ======================================================================
     function openFolderTray() {
       state.selectMode = false;
+      state.selectedFolders = new Set();
       state.selectedIndices.clear();
       $('traySelectToggleBtn').textContent = '☑ Select';
       updateTrayHeader();
@@ -2484,7 +2557,7 @@
     };
 
     function updateTraySelectionBar() {
-      const count = state.selectedIndices.size;
+      const count = state.selectedIndices.size + (state.selectedFolders ? state.selectedFolders.size : 0);
       const bar = $('trayActionBar');
       if (count > 0) {
         bar.classList.add('visible');
@@ -3547,7 +3620,7 @@
 
     state.trayType = 'all';
     function trayTypeOk(item) { return state.trayType === 'all' || item.type === state.trayType; }
-    const TRAY_TYPE_LABELS = { all: 'All', image: 'Photos', video: 'Videos', audio: 'Audio', doc: 'Documents' };
+    const TRAY_TYPE_LABELS = { all: 'All', image: 'Photos', video: 'Videos', audio: 'Audio', doc: 'Documents', file: 'Other files' };
     function setTrayType(t) {
       state.trayType = t;
       document.querySelectorAll('.type-opt').forEach(b => b.classList.toggle('active', b.dataset.ttype === t));
@@ -3608,7 +3681,7 @@
         };
         return;
       }
-      const subFolders = state.browse ? state.browse.folders.slice().sort((a, b) => a.name.localeCompare(b.name)) : [];
+      const subFolders = state.browse ? state.browse.folders.filter(visibleFolder).slice().sort((a, b) => a.name.localeCompare(b.name)) : [];
       subFolders.forEach(f => grid.appendChild(makeFolderTile(f)));
       if (!state.items.length && !subFolders.length) {
         grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:40px;color:#9cb3d1;">No items in this folder.</div>`;
@@ -3616,7 +3689,7 @@
       }
 
       state.items.forEach((item, idx) => {
-        if (!trayTypeOk(item)) return;
+        if (!trayTypeOk(item) || !visibleFile(item)) return;
         const cell = document.createElement('div');
         const isSel = state.selectedIndices.has(idx);
         cell.className = 'tray-cell' + (isSel ? ' selected' : '');
@@ -3626,9 +3699,9 @@
         const inner = document.createElement('div');
         inner.className = 'tray-cell-inner';
 
-        if (item.type === 'doc') {
+        if (item.type === 'doc' || item.type === 'file') {
           const dext = docExt(item);
-          const dglyph = { pdf: '📕', docx: '📘', doc: '📘', xlsx: '📗', xls: '📗', csv: '📗', txt: '📄' }[dext] || '📄';
+          const dglyph = { pdf: '📕', docx: '📘', doc: '📘', xlsx: '📗', xls: '📗', csv: '📗', txt: '📄' }[dext] || (item.type === 'file' ? '📎' : '📄');
           inner.classList.add('audio-tile');
           inner.innerHTML = '<span class="audio-glyph"></span><span class="audio-ext"></span>';
           inner.querySelector('.audio-glyph').textContent = dglyph;
@@ -3723,6 +3796,8 @@
             toggleTraySelection(idx);
             return;
           }
+
+          if (item.type === 'file') { openOther(item); return; }
 
           if (clickTimer) {
             // DOUBLE CLICK detected!
@@ -4534,9 +4609,9 @@
     }
 
     // ----- Delete with a heads-up (v39) -----
-    function askDeleteConfirm(names) {
+    function askDeleteConfirm(names, title) {
       return new Promise(resolve => {
-        $('delConfirmTitle').textContent = names.length === 1 ? 'Delete this file?' : `Delete ${names.length} files?`;
+        $('delConfirmTitle').textContent = title || (names.length === 1 ? 'Delete this file?' : `Delete ${names.length} files?`);
         const list = $('delConfirmList');
         list.innerHTML = '';
         names.slice(0, 5).forEach(n => { const d = document.createElement('div'); d.textContent = '• ' + n; list.appendChild(d); });
@@ -4591,9 +4666,21 @@
     $('actDeleteBtn').onclick = async () => {
       $('deleteActionDropdown').classList.remove('open');
       const picked = Array.from(state.selectedIndices).sort((a, b) => b - a).map(i => state.items[i]).filter(Boolean);
-      if (!picked.length) return;
-      const ok = await askDeleteConfirm(picked.map(it => it.name));
-      if (ok) removeItems(picked);
+      const folderPaths = Array.from(state.selectedFolders || []);
+      if (!picked.length && !folderPaths.length) return;
+      const names = [...folderPaths.map(p => '📁 ' + p.split('/').pop()), ...picked.map(it => it.name)];
+      const ok = await askDeleteConfirm(names, folderPaths.length ? 'Delete the selected folders and everything in them?' : null);
+      if (!ok) return;
+      if (folderPaths.length) {
+        let n = 0;
+        try { n = window.AndroidDirectStorage.deleteFolders(JSON.stringify(folderPaths)) || 0; } catch (e) { n = 0; }
+        state.selectedFolders = new Set();
+        showDelToast(n ? `Deleted ${n} folder(s)` : 'Folder not deleted: allow All files access');
+        refreshFilesNow();
+        if (state.browseId !== undefined) browseTo(state.browseId, state.browseName, false);
+      }
+      if (picked.length) removeItems(picked);
+      updateTraySelectionBar();
     };
 
     async function deleteActiveItemNow() {

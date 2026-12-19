@@ -257,7 +257,7 @@ public static class StorageBridge {
 
     static class Item {
         String id, name, path, uri, mime, bucketId, bucketName;
-        boolean isVideo, isAudio, isDoc;
+        boolean isVideo, isAudio, isDoc, isOther;
         long size, dateAdded;
     }
 
@@ -2245,6 +2245,39 @@ public static class StorageBridge {
         return true;
     }
 
+    /** Deletes whole folders (with everything in them) by path. Needs All files access. Returns how many were removed. */
+    @JavascriptInterface
+    public int deleteFolders(String json) {
+        int done = 0;
+        if (!hasAllFilesAccess()) return 0;
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                File d = new File(arr.getString(i));
+                if (!d.isDirectory()) continue;
+                deleteTree(d);
+                try {
+                    // Remove the MediaStore rows of everything that was under this folder
+                    activity.getContentResolver().delete(MediaStore.Files.getContentUri("external"),
+                            MediaStore.Files.FileColumns.DATA + " LIKE ?", new String[]{d.getAbsolutePath() + "/%"});
+                } catch (Exception ignored) {
+                }
+                if (!d.exists()) done++;
+            }
+        } catch (JSONException e) {
+            e.printStackTrace();
+        }
+        return done;
+    }
+
+    private static void deleteTree(File f) {
+        File[] kids = f.listFiles();
+        if (kids != null) {
+            for (File k : kids) deleteTree(k);
+        }
+        f.delete();
+    }
+
     private void requestBatchDelete(final List<Uri> uris) {
         if (Build.VERSION.SDK_INT < 30 || uris.isEmpty()) return;
         activity.runOnUiThread(() -> {
@@ -2447,7 +2480,8 @@ public static class StorageBridge {
         if (kids == null) return out;
         String key = String.valueOf(bucketId.toLowerCase(Locale.ROOT).hashCode());
         for (File f : kids) {
-            if (!f.isFile() || !isDocName(f.getName())) continue;
+            if (!f.isFile() || isMediaName(f.getName())) continue;   // media comes from MediaStore
+            boolean doc = isDocName(f.getName());
             Item it = new Item();
             it.id = String.valueOf(f.getAbsolutePath().hashCode());
             it.name = f.getName();
@@ -2456,7 +2490,13 @@ public static class StorageBridge {
             it.bucketId = key;
             it.bucketName = dirName(bucketId);
             it.dateAdded = f.lastModified() / 1000L;
-            it.isDoc = true;
+            it.isDoc = doc;
+            it.isOther = !doc;
+            if (!doc) {
+                String dot = f.getName().contains(".") ? f.getName().substring(f.getName().lastIndexOf('.') + 1).toLowerCase(Locale.ROOT) : "";
+                String m = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(dot);
+                it.mime = m == null ? "application/octet-stream" : m;
+            }
             it.uri = Uri.fromFile(f).toString();
             out.add(it);
         }
@@ -2501,6 +2541,17 @@ public static class StorageBridge {
                 out.add(it);
             }
         }
+    }
+
+    private static final String[] MEDIA_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".heif",
+            ".mp4", ".mkv", ".mov", ".avi", ".webm", ".3gp", ".m4v", ".mp3", ".m4a", ".aac", ".wav", ".ogg", ".flac", ".opus", ".amr"};
+
+    private static boolean isMediaName(String name) {
+        String n = name.toLowerCase(Locale.ROOT);
+        for (String e : MEDIA_EXTS) {
+            if (n.endsWith(e)) return true;
+        }
+        return false;
     }
 
     private static boolean isDocName(String name) {
@@ -2619,7 +2670,8 @@ public static class StorageBridge {
         o.put("isVideo", it.isVideo);
         o.put("isAudio", it.isAudio);
         o.put("isDoc", it.isDoc);
-        o.put("mime", it.mime == null ? (it.isDoc ? "application/octet-stream" : it.isAudio ? "audio/mpeg" : it.isVideo ? "video/mp4" : "image/jpeg") : it.mime);
+        o.put("isOther", it.isOther);
+        o.put("mime", it.mime == null ? ((it.isDoc || it.isOther) ? "application/octet-stream" : it.isAudio ? "audio/mpeg" : it.isVideo ? "video/mp4" : "image/jpeg") : it.mime);
         o.put("sizeFormatted", formatSize(it.size));
         o.put("sizeBytes", it.size);
         o.put("dateMs", it.dateAdded * 1000L);
