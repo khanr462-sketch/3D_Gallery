@@ -33,6 +33,14 @@ import android.text.style.UnderlineSpan;
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader;
 import com.tom_roush.pdfbox.pdmodel.PDDocument;
 import com.tom_roush.pdfbox.text.PDFTextStripper;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.Text;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+import android.graphics.Rect;
+import java.util.TreeSet;
+import java.util.concurrent.CountDownLatch;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Intent;
@@ -1517,6 +1525,144 @@ public static class StorageBridge {
         geom.appendChild(d.createElement("a:avLst"));
     }
 
+    private static final int OCR_MARGIN = 360; // 0.25 inch, in twips
+
+    private static Bitmap renderPageBitmap(PdfRenderer renderer, int index, int width) throws IOException {
+        PdfRenderer.Page page = renderer.openPage(index);
+        try {
+            float scale = width / (float) page.getWidth();
+            Bitmap bmp = Bitmap.createBitmap(Math.round(page.getWidth() * scale),
+                    Math.round(page.getHeight() * scale), Bitmap.Config.ARGB_8888);
+            bmp.eraseColor(Color.WHITE);
+            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+            return bmp;
+        } finally {
+            page.close();
+        }
+    }
+
+    /** Reads the text of one page picture (blocking; call from the background job). */
+    private static Text ocrPage(TextRecognizer recognizer, Bitmap bmp) throws Exception {
+        InputImage img = InputImage.fromBitmap(bmp, 0);
+        final CountDownLatch latch = new CountDownLatch(1);
+        final Text[] out = new Text[1];
+        final Exception[] err = new Exception[1];
+        recognizer.process(img)
+                .addOnSuccessListener(t -> {
+                    out[0] = t;
+                    latch.countDown();
+                })
+                .addOnFailureListener(e -> {
+                    err[0] = e;
+                    latch.countDown();
+                });
+        latch.await();
+        if (err[0] != null) throw err[0];
+        return out[0];
+    }
+
+    private static Element textRun(Document d, String text, int halfPoints) {
+        Element r = d.createElement("w:r");
+        Element rPr = d.createElement("w:rPr");
+        Element s1 = d.createElement("w:sz");
+        s1.setAttribute("w:val", String.valueOf(halfPoints));
+        rPr.appendChild(s1);
+        Element s2 = d.createElement("w:szCs");
+        s2.setAttribute("w:val", String.valueOf(halfPoints));
+        rPr.appendChild(s2);
+        r.appendChild(rPr);
+        Element t = d.createElement("w:t");
+        t.setAttribute("xml:space", "preserve");
+        t.setTextContent(text);
+        r.appendChild(t);
+        return r;
+    }
+
+    private static Element tabRun(Document d) {
+        Element r = d.createElement("w:r");
+        r.appendChild(d.createElement("w:tab"));
+        return r;
+    }
+
+    /** Lays one OCR page out as Word paragraphs. Each line keeps its place (tab stops for columns), its size
+     *  (from the text height) and its gap from the line above. */
+    private static void ocrPageParagraphs(Document d, Element body, Text ocr, int pageW, boolean newPage) {
+        double scale = 595.0 / pageW; // points per pixel (A4 is 595 points wide)
+        List<Text.Line> lines = new ArrayList<>();
+        if (ocr != null) {
+            for (Text.TextBlock block : ocr.getTextBlocks()) lines.addAll(block.getLines());
+        }
+        lines.removeIf(l -> l.getBoundingBox() == null || l.getText().trim().isEmpty());
+        lines.sort((a, b) -> Integer.compare(a.getBoundingBox().top, b.getBoundingBox().top));
+        double prevBottom = 0;
+        boolean first = true;
+        for (Text.Line line : lines) {
+            Rect bb = line.getBoundingBox();
+            List<Text.Element> els = new ArrayList<>(line.getElements());
+            els.removeIf(e -> e.getBoundingBox() == null);
+            els.sort((a, b) -> Integer.compare(a.getBoundingBox().left, b.getBoundingBox().left));
+            if (els.isEmpty()) continue;
+            double gapPt = Math.max(0, (bb.top - prevBottom) * scale);
+            prevBottom = bb.bottom;
+            int halfPoints = (int) Math.max(12, Math.min(80, Math.round(bb.height() * scale / 0.6)));
+
+            List<Element> runs = new ArrayList<>();
+            TreeSet<Integer> stops = new TreeSet<>();
+            double prevRight = -1;
+            for (Text.Element el : els) {
+                Rect eb = el.getBoundingBox();
+                int x = (int) Math.round(eb.left * scale * 20) - OCR_MARGIN;
+                if (prevRight < 0) {
+                    if (x > 0) {
+                        runs.add(tabRun(d));
+                        stops.add(x);
+                    }
+                } else if (eb.left - prevRight > eb.height() * 0.8 && x > 0) {
+                    runs.add(tabRun(d));
+                    stops.add(x);
+                } else {
+                    runs.add(textRun(d, " ", halfPoints));
+                }
+                runs.add(textRun(d, el.getText(), halfPoints));
+                prevRight = eb.right;
+            }
+
+            Element p = d.createElement("w:p");
+            Element pPr = d.createElement("w:pPr");
+            if (first && newPage) pPr.appendChild(d.createElement("w:pageBreakBefore"));
+            first = false;
+            if (!stops.isEmpty()) {
+                Element tabs = d.createElement("w:tabs");
+                for (int s : stops) {
+                    Element tab = d.createElement("w:tab");
+                    tab.setAttribute("w:val", "left");
+                    tab.setAttribute("w:pos", String.valueOf(s));
+                    tabs.appendChild(tab);
+                }
+                pPr.appendChild(tabs);
+            }
+            Element spacing = d.createElement("w:spacing");
+            spacing.setAttribute("w:before", String.valueOf(Math.min(6000, Math.round(gapPt * 20))));
+            spacing.setAttribute("w:after", "0");
+            spacing.setAttribute("w:line", "240");
+            spacing.setAttribute("w:lineRule", "auto");
+            pPr.appendChild(spacing);
+            p.appendChild(pPr);
+            for (Element r : runs) p.appendChild(r);
+            body.appendChild(p);
+        }
+        if (first) {
+            // no text on this page: keep the page break so the next page still starts on a new page
+            Element p = d.createElement("w:p");
+            if (newPage) {
+                Element pPr = d.createElement("w:pPr");
+                pPr.appendChild(d.createElement("w:pageBreakBefore"));
+                p.appendChild(pPr);
+            }
+            body.appendChild(p);
+        }
+    }
+
     /** PDF to Word. Same look: each page is a picture, so it matches the PDF. Editable: the text is extracted
      *  page by page; a page with no text is kept as a picture. */
     private void pdfToDocxFile(File src, File out, boolean sameLook) throws Exception {
@@ -1537,8 +1683,9 @@ public static class StorageBridge {
         // Same look: the page picture fills 98% of the A4 width, with no margins
         // Editable: the text width inside 2 cm margins
         long pictureEmu = sameLook ? Math.round(11906L * 635 * 0.98) : Math.round((11906 - 2 * 1134) * 635d);
-        int margin = sameLook ? 0 : 1134;
+        int margin = sameLook ? OCR_MARGIN : 1134;
         int images = 0;
+        TextRecognizer recognizer = sameLook ? TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) : null;
         try (PDDocument pdf = PDDocument.load(src);
              ParcelFileDescriptor pfd = ParcelFileDescriptor.open(src, ParcelFileDescriptor.MODE_READ_ONLY)) {
             PdfRenderer renderer = new PdfRenderer(pfd);
@@ -1553,7 +1700,14 @@ public static class StorageBridge {
                         stripper.setEndPage(i);
                         text = stripper.getText(pdf);
                     }
-                    if (sameLook || text == null || text.trim().isEmpty()) {
+                    if (sameLook) {
+                        Bitmap bmp = renderPageBitmap(renderer, i - 1, 1600);
+                        Text ocr = ocrPage(recognizer, bmp);
+                        ocrPageParagraphs(d, body, ocr, bmp.getWidth(), i > 1);
+                        bmp.recycle();
+                        continue;
+                    }
+                    if (text == null || text.trim().isEmpty()) {
                         byte[] jpg = renderPageJpeg(renderer, i - 1, 1240);
                         BitmapFactory.Options o = new BitmapFactory.Options();
                         o.inJustDecodeBounds = true;
@@ -1573,6 +1727,7 @@ public static class StorageBridge {
             }
         }
         rels.append("</Relationships>");
+        if (recognizer != null) recognizer.close();
         addPageSetup(d, body, margin);
         Map<String, byte[]> all = new LinkedHashMap<>();
         all.put("[Content_Types].xml", CONTENT_TYPES_XML.getBytes(StandardCharsets.UTF_8));
