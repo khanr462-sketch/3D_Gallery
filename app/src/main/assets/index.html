@@ -9,7 +9,7 @@
       if(!d){d=document.createElement('div');d.id='bootError';
         d.style.cssText='position:fixed;left:0;right:0;top:0;bottom:0;z-index:99999;background:#061924;color:#00F0FF;font:14px sans-serif;padding:24px;overflow:auto;white-space:pre-wrap';
         (document.body||document.documentElement).appendChild(d);}
-      d.textContent='ASRA File &amp; Media Studio Pro could not start.\n\n'+msg;
+      d.textContent='Media Studio Pro could not start.\n\n'+msg;
     }catch(e){}
   }
   window.addEventListener('error',function(e){show((e.message||'Error')+' @ '+(e.lineno||'?'));});
@@ -21,7 +21,7 @@
 
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>ASRA File &amp; Media Studio Pro</title>
+  <title>Media Studio Pro</title>
   <style>
     :root {
       --bg-blur: 28px;
@@ -1319,6 +1319,7 @@
     .tray-search-row .sort-right { flex: 0 0 auto; margin-left: 0; }
     .info-btn { width: 36px; height: 36px; min-width: 36px; padding: 0; border-radius: 50%; border: 1px solid var(--accent); background: #0b1324; color: var(--accent); font-weight: 800; font-size: 1rem; }
     .guide-overlay { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 75; background: #050811; overflow-y: auto; padding: 16px; color: #e6f7ff; }
+    .guide-credit { margin-top: 18px; text-align: center; color: var(--accent); font-weight: 700; letter-spacing: 0.04em; }
     .guide-head { display: flex; align-items: center; justify-content: space-between; font-size: 1.15rem; font-weight: 800; color: var(--accent); margin-bottom: 10px; }
     .guide-head button, .props-head button { width: 40px; height: 40px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.4); background: #0b1324; color: #e6f7ff; }
     .mm-root { margin: 6px auto 16px; max-width: 280px; padding: 12px 16px; text-align: center; border-radius: 16px; background: linear-gradient(135deg, var(--accent), #6d5cff); color: #021018; font-weight: 800; font-size: 1.05rem; }
@@ -1426,7 +1427,7 @@
           <polygon points="54,14 82,26 94,54 82,82 54,94 26,82 14,54 26,26" fill="none" stroke="var(--accent)" stroke-width="6"/>
           <polygon points="46,40 68,54 46,68" fill="var(--accent)"/>
         </svg>
-        ASRA FILE &amp; MEDIA STUDIO PRO
+        MEDIA STUDIO PRO
       </span>
     </div>
 
@@ -1584,8 +1585,9 @@
 
   <!-- App guide: mind map -->
   <div id="guideOverlay" class="guide-overlay" hidden>
-    <div class="guide-head"><span>How ASRA File &amp; Media Studio Pro works</span><button id="guideCloseBtn" type="button">✕</button></div>
+    <div class="guide-head"><span>How Media Studio Pro works</span><button id="guideCloseBtn" type="button">✕</button></div>
     <div id="guideMap"></div>
+    <div class="guide-credit">Powered by Asif and Rabiya</div>
   </div>
 
   <!-- File properties -->
@@ -2099,7 +2101,7 @@
       if (!bridge.hasPermission()) {
         $('storageEmptyState').style.display = 'flex';
         $('emptyTitle').textContent = 'Storage Access Required';
-        $('emptyDesc').textContent = 'Allow media access so ASRA File &amp; Media Studio Pro can automatically scan all device & USB folders without a file picker.';
+        $('emptyDesc').textContent = 'Allow media access so Media Studio Pro can automatically scan all device & USB folders without a file picker.';
         bridge.requestPermission();
         return;
       }
@@ -2546,7 +2548,7 @@
     }
     function docCall(name, ...args) {
       const b = window.AndroidDirectStorage;
-      if (!b || typeof b[name] !== 'function') return { ok: false, error: 'Open this in the ASRA File &amp; Media Studio Pro app' };
+      if (!b || typeof b[name] !== 'function') return { ok: false, error: 'Open this in the Media Studio Pro app' };
       try { return JSON.parse(b[name](...args)); } catch (e) { return { ok: false, error: String(e) }; }
     }
     function docPathUri(item) { return [item.path || '', item.contentUri || item.url || '']; }
@@ -4132,9 +4134,9 @@
 
     $('shareRoomCodeBtn').onclick = () => {
       if (!state.myRoomCode) generateRoomCode();
-      const msg = `Join my ASRA File &amp; Media Studio Pro room with code: ${state.myRoomCode}`;
+      const msg = `Join my Media Studio Pro room with code: ${state.myRoomCode}`;
       if (navigator.share) {
-        navigator.share({ title: 'ASRA File &amp; Media Studio Pro 3D Sync Code', text: msg }).catch(() => {});
+        navigator.share({ title: 'Media Studio Pro 3D Sync Code', text: msg }).catch(() => {});
       } else {
         window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
       }
@@ -5129,7 +5131,7 @@
     function renderGuide() {
       const branches = GUIDE.map(b => '<div class="mm-branch"><div class="mm-title">' + b[0] + '</div><ul>' +
         b[1].map(t => '<li>' + t + '</li>').join('') + '</ul></div>').join('');
-      $('guideMap').innerHTML = '<div class="mm-root">ASRA File &amp; Media Studio Pro</div><div class="mm-grid">' + branches + '</div>';
+      $('guideMap').innerHTML = '<div class="mm-root">Media Studio Pro</div><div class="mm-grid">' + branches + '</div>';
     }
     $('trayInfoBtn').onclick = () => { renderGuide(); $('guideOverlay').hidden = false; };
     $('guideCloseBtn').onclick = () => { $('guideOverlay').hidden = true; };
