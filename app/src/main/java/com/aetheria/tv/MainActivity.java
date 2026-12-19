@@ -33,15 +33,9 @@ import android.text.style.UnderlineSpan;
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader;
 import com.tom_roush.pdfbox.pdmodel.PDDocument;
 import com.tom_roush.pdfbox.text.PDFTextStripper;
-import com.google.mlkit.vision.common.InputImage;
-import com.google.mlkit.vision.text.Text;
-import com.google.mlkit.vision.text.TextRecognition;
-import com.google.mlkit.vision.text.TextRecognizer;
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 import com.tom_roush.pdfbox.text.TextPosition;
 import android.graphics.Rect;
 import java.util.TreeSet;
-import java.util.concurrent.CountDownLatch;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Intent;
@@ -1526,7 +1520,7 @@ public static class StorageBridge {
         geom.appendChild(d.createElement("a:avLst"));
     }
 
-    private static final int OCR_MARGIN = 360; // 0.25 inch, in twips
+    private static final int PAGE_MARGIN = 360; // 0.25 inch, in twips
 
     private static Bitmap renderPageBitmap(PdfRenderer renderer, int index, int width) throws IOException {
         PdfRenderer.Page page = renderer.openPage(index);
@@ -1540,26 +1534,6 @@ public static class StorageBridge {
         } finally {
             page.close();
         }
-    }
-
-    /** Reads the text of one page picture (blocking; call from the background job). */
-    private static Text ocrPage(TextRecognizer recognizer, Bitmap bmp) throws Exception {
-        InputImage img = InputImage.fromBitmap(bmp, 0);
-        final CountDownLatch latch = new CountDownLatch(1);
-        final Text[] out = new Text[1];
-        final Exception[] err = new Exception[1];
-        recognizer.process(img)
-                .addOnSuccessListener(t -> {
-                    out[0] = t;
-                    latch.countDown();
-                })
-                .addOnFailureListener(e -> {
-                    err[0] = e;
-                    latch.countDown();
-                });
-        latch.await();
-        if (err[0] != null) throw err[0];
-        return out[0];
     }
 
     /** A word on a page, in points on an A4 page. */
@@ -1677,31 +1651,6 @@ public static class StorageBridge {
         return out;
     }
 
-    /** The OCR result as lines in points on an A4 page (scale = points per pixel of the picture). */
-    private static List<PLine> ocrLines(Text ocr, double scale) {
-        List<PLine> out = new ArrayList<>();
-        if (ocr == null) return out;
-        for (Text.TextBlock block : ocr.getTextBlocks()) {
-            for (Text.Line ln : block.getLines()) {
-                Rect bb = ln.getBoundingBox();
-                if (bb == null || ln.getText().trim().isEmpty()) continue;
-                PLine line = new PLine();
-                line.top = bb.top * scale;
-                line.height = bb.height() * scale;
-                line.fontPt = Math.max(1, line.height / 1.2);
-                List<Text.Element> els = new ArrayList<>(ln.getElements());
-                els.removeIf(el -> el.getBoundingBox() == null);
-                els.sort((a, b) -> Integer.compare(a.getBoundingBox().left, b.getBoundingBox().left));
-                for (Text.Element el : els) {
-                    Rect eb = el.getBoundingBox();
-                    line.words.add(new PWord(eb.left * scale, eb.right * scale, el.getText(), false));
-                }
-                out.add(line);
-            }
-        }
-        return out;
-    }
-
     /** Lays the lines of one page out as Word paragraphs: each line keeps its place (tab stops for columns),
      *  its size and its gap from the line above. */
     private static void layoutLines(Document d, Element body, List<PLine> lines, boolean newPage) {
@@ -1718,7 +1667,7 @@ public static class StorageBridge {
             TreeSet<Integer> stops = new TreeSet<>();
             double prevRight = -1;
             for (PWord w : line.words) {
-                int x = (int) Math.round(w.left * 20) - OCR_MARGIN;
+                int x = (int) Math.round(w.left * 20) - PAGE_MARGIN;
                 if (prevRight < 0) {
                     if (x > 0) {
                         runs.add(tabRun(d));
@@ -1789,9 +1738,8 @@ public static class StorageBridge {
         // Same look: the page picture fills 98% of the A4 width, with no margins
         // Editable: the text width inside 2 cm margins
         long pictureEmu = sameLook ? Math.round(11906L * 635 * 0.98) : Math.round((11906 - 2 * 1134) * 635d);
-        int margin = sameLook ? OCR_MARGIN : 1134;
+        int margin = sameLook ? PAGE_MARGIN : 1134;
         int images = 0;
-        TextRecognizer recognizer = sameLook ? TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) : null;
         try (PDDocument pdf = PDDocument.load(src);
              ParcelFileDescriptor pfd = ParcelFileDescriptor.open(src, ParcelFileDescriptor.MODE_READ_ONLY)) {
             PdfRenderer renderer = new PdfRenderer(pfd);
@@ -1807,15 +1755,12 @@ public static class StorageBridge {
                         text = stripper.getText(pdf);
                     }
                     if (sameLook) {
+                        // Text already in the PDF keeps its own size and position; pages with no text become a picture
                         List<PLine> lines = digitalLines(pdf, i);
-                        if (lines.isEmpty()) {
-                            Bitmap bmp = renderPageBitmap(renderer, i - 1, 1600);
-                            Text ocr = ocrPage(recognizer, bmp);
-                            lines = ocrLines(ocr, 595.0 / bmp.getWidth());
-                            bmp.recycle();
+                        if (!lines.isEmpty()) {
+                            layoutLines(d, body, lines, i > 1);
+                            continue;
                         }
-                        layoutLines(d, body, lines, i > 1);
-                        continue;
                     }
                     if (text == null || text.trim().isEmpty()) {
                         byte[] jpg = renderPageJpeg(renderer, i - 1, 1240);
@@ -1837,7 +1782,6 @@ public static class StorageBridge {
             }
         }
         rels.append("</Relationships>");
-        if (recognizer != null) recognizer.close();
         addPageSetup(d, body, margin);
         Map<String, byte[]> all = new LinkedHashMap<>();
         all.put("[Content_Types].xml", CONTENT_TYPES_XML.getBytes(StandardCharsets.UTF_8));
