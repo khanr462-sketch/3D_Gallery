@@ -236,6 +236,7 @@ public static class StorageBridge {
     private volatile String foldersJson = "{\"folders\":[],\"recent\":[]}";
     private volatile String folderItemsJson = "[]";
     private volatile String lastFolderId = null;
+    private volatile String lastBrowsePath = "";
 
     StorageBridge(MainActivity activity) {
         this.activity = activity;
@@ -1818,6 +1819,7 @@ public static class StorageBridge {
     /** Loads one folder level in the background. An empty path means the storage root (main folders). */
     @JavascriptInterface
     public void browseFolderAsync(final String dirPath) {
+        lastBrowsePath = dirPath == null ? "" : dirPath;
         new Thread(() -> {
             try {
                 browseJson = buildBrowse(dirPath).toString();
@@ -1861,8 +1863,32 @@ public static class StorageBridge {
 
     // Called after the system delete prompt returns
     public void refreshAfterDelete() {
-        scanStorageAsync();
+        refreshFilesAsync(lastBrowsePath);
         if (lastFolderId != null) loadFolderItemsAsync(lastFolderId);
+    }
+
+    /** Rescans storage and reloads the folder the person is in. Used after files are created or deleted. */
+    @JavascriptInterface
+    public void refreshFilesAsync(final String dirPath) {
+        new Thread(() -> {
+            try {
+                docCache = null;
+                allItemsCache = queryMedia(null);
+                String here = dirPath == null || dirPath.isEmpty() ? rootPath() : dirPath;
+                browseJson = buildBrowse(here).toString();
+                JSONArray folders = buildBrowse(rootPath()).getJSONArray("folders");
+                JSONArray recent = new JSONArray();
+                int limit = Math.min(allItemsCache.size(), 300);
+                for (int i = 0; i < limit; i++) recent.put(toJson(allItemsCache.get(i)));
+                JSONObject out = new JSONObject();
+                out.put("folders", folders);
+                out.put("recent", recent);
+                foldersJson = out.toString();
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+            activity.evaluate("window.onFilesRefreshed && window.onFilesRefreshed()");
+        }).start();
     }
 
     // ---------- delete / share / brightness ----------

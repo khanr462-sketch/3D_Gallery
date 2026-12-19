@@ -2993,14 +2993,23 @@
       if (!r.ok) { showDelToast(r.error || 'Not possible on this device'); return; }
       showDelToast(msg);
     }
+    // Rescans storage and reloads the folder after a file is created or deleted
+    function refreshFilesNow() {
+      const b = window.AndroidDirectStorage;
+      if (!b || typeof b.refreshFilesAsync !== 'function') return;
+      b.refreshFilesAsync(state.browseId !== undefined && state.browseId !== null ? String(state.browseId) : '');
+    }
+    window.onFilesRefreshed = function () {
+      try { if (window.onDirectStorageScanned) window.onDirectStorageScanned(); } catch (e) {}
+      const tray = $('folderTrayOverlay');
+      if (tray && tray.classList.contains('open') && window.onDirectBrowseLoaded) window.onDirectBrowseLoaded();
+    };
     window.onDocJob = function (j) {
       if (!j || !j.ok) { showDelToast('Not done: ' + ((j && j.error) || 'unknown error')); return; }
       const done = { pdf: 'PDF saved: ' + j.name, docx: 'Word file saved: ' + j.name,
         images: 'Pictures saved in folder: ' + j.name, print: 'Sent to the printer' }[j.job] || 'Done';
       showDelToast(done);
-      if ((j.job === 'docx' || j.job === 'images') && state.browseName !== undefined) {
-        try { browseTo(state.browseId, state.browseName, false); } catch (e) {}
-      }
+      if (j.job !== 'print') refreshFilesNow();
     };
     function setDocMode(minimal) {
       $('docModal').classList.toggle('min-mode', minimal);
@@ -3811,7 +3820,7 @@
           state.items.splice(state.index, 1);
           if (state.index >= state.items.length) state.index = Math.max(0, state.items.length - 1);
           renderStage();
-          autoScanStorage();
+          refreshFilesNow();
         }
       }
     }
@@ -4464,7 +4473,7 @@
       if (!isCustom) {
         if (gone.size) {
           showDelToast(`Deleted ${gone.size} file(s)`);
-          autoScanStorage();
+          refreshFilesNow();
         } else {
           showDelToast(`Approve the delete on your phone to remove ${picked.length} file(s)`);
         }
