@@ -138,7 +138,7 @@ public class MainActivity extends Activity {
             @Override
             public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
                 view.loadData("<body style='background:#061924;color:#00F0FF;font-family:sans-serif;padding:24px'>"
-                        + "Aetheria could not load its page.<br><br>" + description + "</body>",
+                        + "Rabiya &amp; Asif could not load its page.<br><br>" + description + "</body>",
                         "text/html", "utf-8");
             }
         });

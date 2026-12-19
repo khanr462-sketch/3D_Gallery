@@ -20,7 +20,7 @@
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="Aetheria 3D TV Gallery"
+        android:label="Rabiya &amp; Asif"
         android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
         android:requestLegacyExternalStorage="true"
         android:hardwareAccelerated="true">

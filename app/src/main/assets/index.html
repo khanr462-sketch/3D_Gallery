@@ -9,7 +9,7 @@
       if(!d){d=document.createElement('div');d.id='bootError';
         d.style.cssText='position:fixed;left:0;right:0;top:0;bottom:0;z-index:99999;background:#061924;color:#00F0FF;font:14px sans-serif;padding:24px;overflow:auto;white-space:pre-wrap';
         (document.body||document.documentElement).appendChild(d);}
-      d.textContent='Aetheria could not start.\n\n'+msg;
+      d.textContent='Rabiya & Asif could not start.\n\n'+msg;
     }catch(e){}
   }
   window.addEventListener('error',function(e){show((e.message||'Error')+' @ '+(e.lineno||'?'));});
@@ -21,7 +21,7 @@
 
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>Aetheria 3D TV Gallery Studio</title>
+  <title>Rabiya &amp; Asif</title>
   <style>
     :root {
       --bg-blur: 28px;
@@ -1426,7 +1426,7 @@
           <polygon points="54,14 82,26 94,54 82,82 54,94 26,82 14,54 26,26" fill="none" stroke="var(--accent)" stroke-width="6"/>
           <polygon points="46,40 68,54 46,68" fill="var(--accent)"/>
         </svg>
-        AETHERIA 3D
+        RABIYA &amp; ASIF
       </span>
     </div>
 
@@ -1584,7 +1584,7 @@
 
   <!-- App guide: mind map -->
   <div id="guideOverlay" class="guide-overlay" hidden>
-    <div class="guide-head"><span>How Aetheria works</span><button id="guideCloseBtn" type="button">✕</button></div>
+    <div class="guide-head"><span>How Rabiya & Asif works</span><button id="guideCloseBtn" type="button">✕</button></div>
     <div id="guideMap"></div>
   </div>
 
@@ -2099,7 +2099,7 @@
       if (!bridge.hasPermission()) {
         $('storageEmptyState').style.display = 'flex';
         $('emptyTitle').textContent = 'Storage Access Required';
-        $('emptyDesc').textContent = 'Allow media access so Aetheria can automatically scan all device & USB folders without a file picker.';
+        $('emptyDesc').textContent = 'Allow media access so Rabiya & Asif can automatically scan all device & USB folders without a file picker.';
         bridge.requestPermission();
         return;
       }
@@ -2546,7 +2546,7 @@
     }
     function docCall(name, ...args) {
       const b = window.AndroidDirectStorage;
-      if (!b || typeof b[name] !== 'function') return { ok: false, error: 'Open this in the Aetheria app' };
+      if (!b || typeof b[name] !== 'function') return { ok: false, error: 'Open this in the Rabiya & Asif app' };
       try { return JSON.parse(b[name](...args)); } catch (e) { return { ok: false, error: String(e) }; }
     }
     function docPathUri(item) { return [item.path || '', item.contentUri || item.url || '']; }
@@ -4118,9 +4118,9 @@
 
     $('shareRoomCodeBtn').onclick = () => {
       if (!state.myRoomCode) generateRoomCode();
-      const msg = `Join my Aetheria 3D TV Gallery room with code: ${state.myRoomCode}`;
+      const msg = `Join my Rabiya & Asif room with code: ${state.myRoomCode}`;
       if (navigator.share) {
-        navigator.share({ title: 'Aetheria 3D Sync Code', text: msg }).catch(() => {});
+        navigator.share({ title: 'Rabiya & Asif 3D Sync Code', text: msg }).catch(() => {});
       } else {
         window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
       }
@@ -5115,7 +5115,7 @@
     function renderGuide() {
       const branches = GUIDE.map(b => '<div class="mm-branch"><div class="mm-title">' + b[0] + '</div><ul>' +
         b[1].map(t => '<li>' + t + '</li>').join('') + '</ul></div>').join('');
-      $('guideMap').innerHTML = '<div class="mm-root">Aetheria 3D TV Gallery</div><div class="mm-grid">' + branches + '</div>';
+      $('guideMap').innerHTML = '<div class="mm-root">Rabiya & Asif</div><div class="mm-grid">' + branches + '</div>';
     }
     $('trayInfoBtn').onclick = () => { renderGuide(); $('guideOverlay').hidden = false; };
     $('guideCloseBtn').onclick = () => { $('guideOverlay').hidden = true; };
