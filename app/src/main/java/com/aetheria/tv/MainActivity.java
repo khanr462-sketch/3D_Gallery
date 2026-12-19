@@ -873,6 +873,7 @@ public static class StorageBridge {
     public void scanStorageAsync() {
         new Thread(() -> {
             try {
+                docCache = null;   // a new scan walks the documents again
                 List<Item> all = queryMedia(null);
 
                 LinkedHashMap<String, List<Item>> byBucket = new LinkedHashMap<>();
@@ -1154,64 +1155,76 @@ public static class StorageBridge {
         out.addAll(query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false, bucketId));
         out.addAll(query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, bucketId));
         out.addAll(queryAudio(bucketId));
-        out.addAll(queryDocs(bucketId));
+        out.addAll(docsFor(bucketId));
         Collections.sort(out, (a, b) -> Long.compare(b.dateAdded, a.dateAdded));
         return out;
     }
 
     private static final String[] DOC_EXTS = {".pdf", ".docx", ".xlsx", ".csv", ".txt", ".doc", ".xls"};
 
-    /** Documents: PDF, Word, Excel, CSV and text. Old .doc and .xls are listed so they can be shared to another app. */
-    private List<Item> queryDocs(String bucketId) {
+    /** Documents: PDF, Word, Excel, CSV and text. Found by walking the folders, so folders with only documents show too. */
+    /** Documents found by the last full scan; folder opens reuse it instead of walking the storage again. */
+    private volatile List<Item> docCache;
+
+    private List<Item> docsFor(String bucketId) {
+        List<Item> all = docCache;
+        if (all == null) {
+            all = scanDocsOnDisk(null);
+            docCache = all;
+        }
         List<Item> out = new ArrayList<>();
-        Uri files = MediaStore.Files.getContentUri("external");
-        String[] proj = {
-                MediaStore.MediaColumns._ID,
-                MediaStore.MediaColumns.DISPLAY_NAME,
-                MediaStore.MediaColumns.DATA,
-                MediaStore.MediaColumns.MIME_TYPE,
-                MediaStore.MediaColumns.SIZE,
-                MediaStore.MediaColumns.BUCKET_ID,
-                MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
-                MediaStore.MediaColumns.DATE_ADDED
-        };
-        StringBuilder sel = new StringBuilder("(");
-        List<String> args = new ArrayList<>();
-        for (int i = 0; i < DOC_EXTS.length; i++) {
-            if (i > 0) sel.append(" OR ");
-            sel.append(MediaStore.MediaColumns.DISPLAY_NAME).append(" LIKE ?");
-            args.add("%" + DOC_EXTS[i]);
+        for (Item it : all) {
+            if (bucketId == null || bucketId.equals(it.bucketId)) out.add(it);
         }
-        sel.append(")");
-        if (bucketId != null) {
-            sel.append(" AND ").append(MediaStore.MediaColumns.BUCKET_ID).append("=?");
-            args.add(bucketId);
-        }
-        ContentResolver cr = activity.getContentResolver();
-        try (Cursor c = cr.query(files, proj, sel.toString(), args.toArray(new String[0]),
-                MediaStore.MediaColumns.DATE_ADDED + " DESC")) {
-            if (c == null) return out;
-            while (c.moveToNext()) {
-                long id = c.getLong(0);
-                Item it = new Item();
-                it.id = String.valueOf(id);
-                it.name = c.getString(1);
-                it.path = c.getString(2);
-                it.mime = c.getString(3);
-                it.size = c.getLong(4);
-                String bid = c.getString(5);
-                it.bucketId = bid == null ? "0" : bid;
-                String bname = c.getString(6);
-                it.bucketName = bname == null ? "Storage" : bname;
-                it.dateAdded = c.getLong(7);
-                it.isDoc = true;
-                it.uri = ContentUris.withAppendedId(files, id).toString();
-                out.add(it);
-            }
+        return out;
+    }
+
+    private List<Item> scanDocsOnDisk(String bucketId) {
+        List<Item> out = new ArrayList<>();
+        try {
+            scanDocDir(Environment.getExternalStorageDirectory(), 0, out, bucketId);
         } catch (Exception e) {
             e.printStackTrace();
         }
         return out;
+    }
+
+    private static final int DOC_MAX_DEPTH = 10;
+
+    private void scanDocDir(File dir, int depth, List<Item> out, String bucketId) {
+        File[] kids = dir.listFiles();
+        if (kids == null || depth > DOC_MAX_DEPTH) return;
+        for (File f : kids) {
+            if (f.isDirectory()) {
+                String n = f.getName();
+                if (n.startsWith(".") || n.equals("Android")) continue;
+                scanDocDir(f, depth + 1, out, bucketId);
+            } else if (f.isFile() && isDocName(f.getName())) {
+                String dirPath = dir.getAbsolutePath();
+                // Same folder key MediaStore uses for photos and videos (hash of the lower-case folder path)
+                String key = String.valueOf(dirPath.toLowerCase(Locale.ROOT).hashCode());
+                if (bucketId != null && !bucketId.equals(key)) continue;
+                Item it = new Item();
+                it.id = String.valueOf(f.getAbsolutePath().hashCode());
+                it.name = f.getName();
+                it.path = f.getAbsolutePath();
+                it.size = f.length();
+                it.bucketId = key;
+                it.bucketName = dirName(dirPath);
+                it.dateAdded = f.lastModified() / 1000L;
+                it.isDoc = true;
+                it.uri = Uri.fromFile(f).toString();
+                out.add(it);
+            }
+        }
+    }
+
+    private static boolean isDocName(String name) {
+        String n = name.toLowerCase(Locale.ROOT);
+        for (String e : DOC_EXTS) {
+            if (n.endsWith(e)) return true;
+        }
+        return false;
     }
 
     /** Audio files (MP3, M4A, etc.). Folders for audio are the folder the file sits in. */
