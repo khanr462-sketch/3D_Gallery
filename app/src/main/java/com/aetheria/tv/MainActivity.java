@@ -25,6 +25,36 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
+import android.graphics.Bitmap;
+import android.graphics.pdf.PdfRenderer;
+import android.os.ParcelFileDescriptor;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.transform.OutputKeys;
+import javax.xml.transform.Transformer;
+import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.dom.DOMSource;
+import javax.xml.transform.stream.StreamResult;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -185,7 +215,7 @@ public static class StorageBridge {
 
     static class Item {
         String id, name, path, uri, mime, bucketId, bucketName;
-        boolean isVideo, isAudio;
+        boolean isVideo, isAudio, isDoc;
         long size, dateAdded;
     }
 
@@ -197,6 +227,499 @@ public static class StorageBridge {
     }
 
     // ---------- permissions ----------
+
+    // ---------- Documents: reading and editing ----------
+    // Text and CSV are plain files. Word (.docx) and Excel (.xlsx) are zip packages of XML: only the text is
+    // changed, the rest of the file (styles, formulas, images) is kept. PDF pages are rendered for reading only.
+
+    private final Set<String> docBackedUp = Collections.synchronizedSet(new HashSet<String>());
+
+    private static String docOk(JSONObject o) {
+        try {
+            o.put("ok", true);
+            return o.toString();
+        } catch (JSONException e) {
+            return "{\"ok\":true}";
+        }
+    }
+
+    private static String docErr(Exception e) {
+        String msg = e.getMessage() == null ? e.toString() : e.getMessage();
+        try {
+            return new JSONObject().put("ok", false).put("error", msg).toString();
+        } catch (JSONException x) {
+            return "{\"ok\":false}";
+        }
+    }
+
+    private static byte[] readStream(InputStream in) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[65536];
+        int n;
+        while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
+        return bos.toByteArray();
+    }
+
+    private byte[] readDocBytes(String path, String uri) throws IOException {
+        if (path != null && !path.isEmpty()) {
+            File f = new File(path);
+            if (f.canRead()) {
+                try (FileInputStream in = new FileInputStream(f)) {
+                    return readStream(in);
+                }
+            }
+        }
+        try (InputStream in = activity.getContentResolver().openInputStream(Uri.parse(uri))) {
+            if (in == null) throw new IOException("This file cannot be opened");
+            return readStream(in);
+        }
+    }
+
+    /** Writes the file. The first save of each file in a session first keeps a copy in the app's own storage. */
+    private void writeDocBytes(String path, byte[] data) throws IOException {
+        if (path == null || path.isEmpty()) throw new IOException("This file cannot be changed on this device");
+        File f = new File(path);
+        if (!f.canWrite()) throw new IOException("This file cannot be changed on this device");
+        if (docBackedUp.add(path)) {
+            File dir = new File(activity.getFilesDir(), "doc-backups");
+            dir.mkdirs();
+            try (FileInputStream in = new FileInputStream(f);
+                 FileOutputStream out = new FileOutputStream(new File(dir, System.currentTimeMillis() + "-" + f.getName()))) {
+                out.write(readStream(in));
+            }
+        }
+        File tmp = new File(f.getParentFile(), f.getName() + ".aeth-tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(data);
+            out.getFD().sync();
+        }
+        if (!tmp.renameTo(f)) {
+            try (FileOutputStream out = new FileOutputStream(f)) {
+                out.write(data);
+            }
+            tmp.delete();
+        }
+    }
+
+    private static LinkedHashMap<String, byte[]> readZip(byte[] data) throws IOException {
+        LinkedHashMap<String, byte[]> parts = new LinkedHashMap<>();
+        try (ZipInputStream z = new ZipInputStream(new ByteArrayInputStream(data))) {
+            ZipEntry e;
+            while ((e = z.getNextEntry()) != null) {
+                if (!e.isDirectory()) parts.put(e.getName(), readStream(z));
+            }
+        }
+        return parts;
+    }
+
+    private static byte[] writeZip(Map<String, byte[]> parts) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        try (ZipOutputStream z = new ZipOutputStream(bos)) {
+            for (Map.Entry<String, byte[]> e : parts.entrySet()) {
+                z.putNextEntry(new ZipEntry(e.getKey()));
+                z.write(e.getValue());
+                z.closeEntry();
+            }
+        }
+        return bos.toByteArray();
+    }
+
+    private static Document parseXml(byte[] bytes) throws Exception {
+        DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
+        try {
+            f.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        } catch (Exception ignored) {
+        }
+        return f.newDocumentBuilder().parse(new ByteArrayInputStream(bytes));
+    }
+
+    private static byte[] toXmlBytes(Document d) throws Exception {
+        Transformer t = TransformerFactory.newInstance().newTransformer();
+        t.setOutputProperty(OutputKeys.ENCODING, "UTF-8");
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        t.transform(new DOMSource(d), new StreamResult(bos));
+        return bos.toByteArray();
+    }
+
+    private static List<Element> elementsOf(NodeList nl) {
+        List<Element> out = new ArrayList<>();
+        for (int i = 0; i < nl.getLength(); i++) out.add((Element) nl.item(i));
+        return out;
+    }
+
+    private static String textOfTags(Element el, String tag) {
+        StringBuilder sb = new StringBuilder();
+        NodeList ts = el.getElementsByTagName(tag);
+        for (int i = 0; i < ts.getLength(); i++) sb.append(ts.item(i).getTextContent());
+        return sb.toString();
+    }
+
+    private static String childText(Element el, String tag) {
+        for (Node n = el.getFirstChild(); n != null; n = n.getNextSibling()) {
+            if (n instanceof Element && tag.equals(((Element) n).getTagName())) return n.getTextContent();
+        }
+        return "";
+    }
+
+    // Plain text (TXT, CSV): the file as UTF-8 text
+
+    @JavascriptInterface
+    public String docReadText(String path, String uri) {
+        try {
+            String s = new String(readDocBytes(path, uri), StandardCharsets.UTF_8);
+            if (s.startsWith("\uFEFF")) s = s.substring(1);
+            return docOk(new JSONObject().put("text", s));
+        } catch (Exception e) {
+            return docErr(e);
+        }
+    }
+
+    @JavascriptInterface
+    public String docSaveText(String path, String uri, String text) {
+        try {
+            writeDocBytes(path, text.getBytes(StandardCharsets.UTF_8));
+            return docOk(new JSONObject());
+        } catch (Exception e) {
+            return docErr(e);
+        }
+    }
+
+    // Word (.docx): one entry per paragraph, text only
+
+    private static String paragraphText(Element p) {
+        return textOfTags(p, "w:t");
+    }
+
+    private static void setParagraphText(Document d, Element p, String line) {
+        NodeList ts = p.getElementsByTagName("w:t");
+        if (ts.getLength() == 0) {
+            Element r = d.createElement("w:r");
+            Element t = d.createElement("w:t");
+            t.setAttribute("xml:space", "preserve");
+            t.setTextContent(line);
+            r.appendChild(t);
+            p.appendChild(r);
+            return;
+        }
+        for (int i = 0; i < ts.getLength(); i++) ts.item(i).setTextContent("");
+        Element first = (Element) ts.item(0);
+        first.setTextContent(line);
+        first.setAttribute("xml:space", "preserve");
+    }
+
+    @JavascriptInterface
+    public String docReadDocx(String path, String uri) {
+        try {
+            byte[] xml = readZip(readDocBytes(path, uri)).get("word/document.xml");
+            if (xml == null) throw new IOException("This is not a Word (.docx) file");
+            JSONArray paras = new JSONArray();
+            for (Element p : elementsOf(parseXml(xml).getElementsByTagName("w:p"))) paras.put(paragraphText(p));
+            return docOk(new JSONObject().put("paras", paras));
+        } catch (Exception e) {
+            return docErr(e);
+        }
+    }
+
+    @JavascriptInterface
+    public String docSaveDocx(String path, String uri, String text) {
+        try {
+            Map<String, byte[]> parts = readZip(readDocBytes(path, uri));
+            byte[] xml = parts.get("word/document.xml");
+            if (xml == null) throw new IOException("This is not a Word (.docx) file");
+            Document d = parseXml(xml);
+            List<Element> ps = elementsOf(d.getElementsByTagName("w:p"));
+            if (ps.isEmpty()) throw new IOException("This Word file has no paragraphs to edit");
+            String[] lines = text.split("\n", -1);
+            int common = Math.min(ps.size(), lines.length);
+            for (int i = 0; i < common; i++) setParagraphText(d, ps.get(i), lines[i]);
+            for (int i = lines.length; i < ps.size(); i++) {
+                Element p = ps.get(i);
+                p.getParentNode().removeChild(p);
+            }
+            Element anchor = ps.get(ps.size() - 1);
+            for (int i = ps.size(); i < lines.length; i++) {
+                Element np = (Element) anchor.cloneNode(true);
+                setParagraphText(d, np, lines[i]);
+                anchor.getParentNode().insertBefore(np, anchor.getNextSibling());
+                anchor = np;
+            }
+            parts.put("word/document.xml", toXmlBytes(d));
+            writeDocBytes(path, writeZip(parts));
+            return docOk(new JSONObject());
+        } catch (Exception e) {
+            return docErr(e);
+        }
+    }
+
+    // Excel (.xlsx): sheets as rows of text; formula cells are shown but not changed
+
+    private static int colIndex(String ref) {
+        int col = 0;
+        int i = 0;
+        while (i < ref.length() && Character.isLetter(ref.charAt(i))) {
+            col = col * 26 + (Character.toUpperCase(ref.charAt(i)) - 'A' + 1);
+            i++;
+        }
+        return col - 1;
+    }
+
+    private static int rowIndex(String ref) {
+        int i = 0;
+        while (i < ref.length() && Character.isLetter(ref.charAt(i))) i++;
+        return Integer.parseInt(ref.substring(i)) - 1;
+    }
+
+    private static String colLetters(int c) {
+        StringBuilder sb = new StringBuilder();
+        c++;
+        while (c > 0) {
+            int m = (c - 1) % 26;
+            sb.insert(0, (char) ('A' + m));
+            c = (c - 1) / 26;
+        }
+        return sb.toString();
+    }
+
+    private static List<String> sharedStrings(Map<String, byte[]> parts) throws Exception {
+        List<String> shared = new ArrayList<>();
+        byte[] ss = parts.get("xl/sharedStrings.xml");
+        if (ss != null) {
+            for (Element si : elementsOf(parseXml(ss).getElementsByTagName("si"))) shared.add(textOfTags(si, "t"));
+        }
+        return shared;
+    }
+
+    private static String cellText(Element c, List<String> shared) {
+        String type = c.getAttribute("t");
+        if ("inlineStr".equals(type)) return textOfTags(c, "t");
+        String v = childText(c, "v").trim();
+        if ("s".equals(type)) {
+            try {
+                int idx = Integer.parseInt(v);
+                return idx >= 0 && idx < shared.size() ? shared.get(idx) : "";
+            } catch (NumberFormatException e) {
+                return "";
+            }
+        }
+        if ("b".equals(type)) return "1".equals(v) ? "TRUE" : "FALSE";
+        return v;
+    }
+
+    /** Sheet names and their part paths, in workbook order. */
+    private static List<String[]> sheetList(Map<String, byte[]> parts) throws Exception {
+        Document wb = parseXml(parts.get("xl/workbook.xml"));
+        Map<String, String> rel = new HashMap<>();
+        byte[] relXml = parts.get("xl/_rels/workbook.xml.rels");
+        if (relXml != null) {
+            for (Element r : elementsOf(parseXml(relXml).getElementsByTagName("Relationship"))) {
+                rel.put(r.getAttribute("Id"), r.getAttribute("Target"));
+            }
+        }
+        List<String[]> out = new ArrayList<>();
+        for (Element s : elementsOf(wb.getElementsByTagName("sheet"))) {
+            String target = rel.get(s.getAttribute("r:id"));
+            if (target == null) continue;
+            String part = target.startsWith("/") ? target.substring(1) : "xl/" + target;
+            out.add(new String[]{s.getAttribute("name"), part});
+        }
+        return out;
+    }
+
+    @JavascriptInterface
+    public String docReadXlsx(String path, String uri) {
+        try {
+            Map<String, byte[]> parts = readZip(readDocBytes(path, uri));
+            List<String> shared = sharedStrings(parts);
+            JSONArray sheets = new JSONArray();
+            for (String[] sh : sheetList(parts)) {
+                byte[] sx = parts.get(sh[1]);
+                JSONArray rows = new JSONArray();
+                JSONArray formulas = new JSONArray();
+                if (sx != null) {
+                    Document sd = parseXml(sx);
+                    Map<Integer, Map<Integer, String>> grid = new TreeMap<>();
+                    int maxRow = -1;
+                    int maxCol = -1;
+                    for (Element c : elementsOf(sd.getElementsByTagName("c"))) {
+                        String ref = c.getAttribute("r");
+                        if (ref.isEmpty()) continue;
+                        int r = rowIndex(ref);
+                        int col = colIndex(ref);
+                        Map<Integer, String> cells = grid.get(r);
+                        if (cells == null) {
+                            cells = new TreeMap<>();
+                            grid.put(r, cells);
+                        }
+                        cells.put(col, cellText(c, shared));
+                        maxRow = Math.max(maxRow, r);
+                        maxCol = Math.max(maxCol, col);
+                        if (c.getElementsByTagName("f").getLength() > 0) formulas.put(ref);
+                    }
+                    for (int r = 0; r <= maxRow; r++) {
+                        Map<Integer, String> cells = grid.get(r);
+                        JSONArray row = new JSONArray();
+                        for (int c = 0; c <= maxCol; c++) {
+                            row.put(cells != null && cells.containsKey(c) ? cells.get(c) : "");
+                        }
+                        rows.put(row);
+                    }
+                }
+                sheets.put(new JSONObject().put("name", sh[0]).put("rows", rows).put("formulas", formulas));
+            }
+            return docOk(new JSONObject().put("sheets", sheets));
+        } catch (Exception e) {
+            return docErr(e);
+        }
+    }
+
+    private static final Pattern PLAIN_NUMBER = Pattern.compile("(0|-?[1-9][0-9]*)(\\.[0-9]+)?([eE][-+]?[0-9]+)?");
+
+    private static Element createCell(Document sd, Element sheetData, String ref) {
+        int r = rowIndex(ref);
+        int col = colIndex(ref);
+        Element rowEl = null;
+        Node before = null;
+        for (Element e : elementsOf(sheetData.getElementsByTagName("row"))) {
+            String rr = e.getAttribute("r");
+            if (rr.isEmpty()) continue;
+            int idx = Integer.parseInt(rr) - 1;
+            if (idx == r) {
+                rowEl = e;
+                break;
+            }
+            if (idx > r && before == null) before = e;
+        }
+        if (rowEl == null) {
+            rowEl = sd.createElement("row");
+            rowEl.setAttribute("r", String.valueOf(r + 1));
+            sheetData.insertBefore(rowEl, before);
+        }
+        Element cell = sd.createElement("c");
+        cell.setAttribute("r", ref);
+        Node beforeCell = null;
+        for (Element c2 : elementsOf(rowEl.getElementsByTagName("c"))) {
+            if (colIndex(c2.getAttribute("r")) > col) {
+                beforeCell = c2;
+                break;
+            }
+        }
+        rowEl.insertBefore(cell, beforeCell);
+        return cell;
+    }
+
+    private static void setCellValue(Document sd, Element cell, String value) {
+        while (cell.getFirstChild() != null) cell.removeChild(cell.getFirstChild());
+        if (value.isEmpty()) {
+            cell.removeAttribute("t");
+            return;
+        }
+        if (PLAIN_NUMBER.matcher(value).matches()) {
+            cell.removeAttribute("t");
+            Element v = sd.createElement("v");
+            v.setTextContent(value);
+            cell.appendChild(v);
+        } else {
+            cell.setAttribute("t", "inlineStr");
+            Element is = sd.createElement("is");
+            Element t = sd.createElement("t");
+            t.setAttribute("xml:space", "preserve");
+            t.setTextContent(value);
+            is.appendChild(t);
+            cell.appendChild(is);
+        }
+    }
+
+    @JavascriptInterface
+    public String docSaveXlsx(String path, String uri, String sheetsJson) {
+        try {
+            Map<String, byte[]> parts = readZip(readDocBytes(path, uri));
+            List<String> shared = sharedStrings(parts);
+            JSONArray in = new JSONArray(sheetsJson);
+            List<String[]> sheets = sheetList(parts);
+            for (int si = 0; si < in.length() && si < sheets.size(); si++) {
+                String part = sheets.get(si)[1];
+                byte[] sx = parts.get(part);
+                if (sx == null) continue;
+                JSONArray rows = in.getJSONObject(si).getJSONArray("rows");
+                Document sd = parseXml(sx);
+                Element sheetData = (Element) sd.getElementsByTagName("sheetData").item(0);
+                if (sheetData == null) continue;
+                Map<String, Element> byRef = new HashMap<>();
+                for (Element c : elementsOf(sd.getElementsByTagName("c"))) byRef.put(c.getAttribute("r"), c);
+                for (int r = 0; r < rows.length(); r++) {
+                    JSONArray row = rows.getJSONArray(r);
+                    for (int c = 0; c < row.length(); c++) {
+                        String ref = colLetters(c) + (r + 1);
+                        String value = row.isNull(c) ? "" : row.optString(c, "");
+                        Element cell = byRef.get(ref);
+                        if (cell != null && cell.getElementsByTagName("f").getLength() > 0) continue;
+                        String current = cell == null ? "" : cellText(cell, shared);
+                        if (value.equals(current)) continue;
+                        if (cell == null) {
+                            if (value.isEmpty()) continue;
+                            cell = createCell(sd, sheetData, ref);
+                            byRef.put(ref, cell);
+                        }
+                        setCellValue(sd, cell, value);
+                    }
+                }
+                parts.put(part, toXmlBytes(sd));
+            }
+            writeDocBytes(path, writeZip(parts));
+            return docOk(new JSONObject());
+        } catch (Exception e) {
+            return docErr(e);
+        }
+    }
+
+    // PDF: pages rendered as pictures (reading only)
+
+    private ParcelFileDescriptor openPdf(String path, String uri) throws IOException {
+        if (path != null && !path.isEmpty() && new File(path).canRead()) {
+            return ParcelFileDescriptor.open(new File(path), ParcelFileDescriptor.MODE_READ_ONLY);
+        }
+        ParcelFileDescriptor pfd = activity.getContentResolver().openFileDescriptor(Uri.parse(uri), "r");
+        if (pfd == null) throw new IOException("This file cannot be opened");
+        return pfd;
+    }
+
+    @JavascriptInterface
+    public String pdfPageCount(String path, String uri) {
+        try (ParcelFileDescriptor pfd = openPdf(path, uri)) {
+            PdfRenderer r = new PdfRenderer(pfd);
+            int n = r.getPageCount();
+            r.close();
+            return docOk(new JSONObject().put("pages", n));
+        } catch (Exception e) {
+            return docErr(e);
+        }
+    }
+
+    @JavascriptInterface
+    public String pdfPageImage(String path, String uri, int page, int width) {
+        try (ParcelFileDescriptor pfd = openPdf(path, uri)) {
+            PdfRenderer r = new PdfRenderer(pfd);
+            try {
+                PdfRenderer.Page p = r.openPage(page);
+                float scale = Math.max(0.5f, width / (float) p.getWidth());
+                Bitmap bmp = Bitmap.createBitmap(Math.round(p.getWidth() * scale),
+                        Math.round(p.getHeight() * scale), Bitmap.Config.ARGB_8888);
+                bmp.eraseColor(Color.WHITE);
+                p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                p.close();
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                bmp.compress(Bitmap.CompressFormat.JPEG, 85, bos);
+                bmp.recycle();
+                String url = "data:image/jpeg;base64,"
+                        + android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP);
+                return docOk(new JSONObject().put("url", url));
+            } finally {
+                r.close();
+            }
+        } catch (Exception e) {
+            return docErr(e);
+        }
+    }
 
     private static final Map<String, String> smallThumbCache = Collections.synchronizedMap(
             new LinkedHashMap<String, String>(256, 0.75f, true) {
@@ -631,7 +1154,63 @@ public static class StorageBridge {
         out.addAll(query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false, bucketId));
         out.addAll(query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, bucketId));
         out.addAll(queryAudio(bucketId));
+        out.addAll(queryDocs(bucketId));
         Collections.sort(out, (a, b) -> Long.compare(b.dateAdded, a.dateAdded));
+        return out;
+    }
+
+    private static final String[] DOC_EXTS = {".pdf", ".docx", ".xlsx", ".csv", ".txt", ".doc", ".xls"};
+
+    /** Documents: PDF, Word, Excel, CSV and text. Old .doc and .xls are listed so they can be shared to another app. */
+    private List<Item> queryDocs(String bucketId) {
+        List<Item> out = new ArrayList<>();
+        Uri files = MediaStore.Files.getContentUri("external");
+        String[] proj = {
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.DATA,
+                MediaStore.MediaColumns.MIME_TYPE,
+                MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.BUCKET_ID,
+                MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
+                MediaStore.MediaColumns.DATE_ADDED
+        };
+        StringBuilder sel = new StringBuilder("(");
+        List<String> args = new ArrayList<>();
+        for (int i = 0; i < DOC_EXTS.length; i++) {
+            if (i > 0) sel.append(" OR ");
+            sel.append(MediaStore.MediaColumns.DISPLAY_NAME).append(" LIKE ?");
+            args.add("%" + DOC_EXTS[i]);
+        }
+        sel.append(")");
+        if (bucketId != null) {
+            sel.append(" AND ").append(MediaStore.MediaColumns.BUCKET_ID).append("=?");
+            args.add(bucketId);
+        }
+        ContentResolver cr = activity.getContentResolver();
+        try (Cursor c = cr.query(files, proj, sel.toString(), args.toArray(new String[0]),
+                MediaStore.MediaColumns.DATE_ADDED + " DESC")) {
+            if (c == null) return out;
+            while (c.moveToNext()) {
+                long id = c.getLong(0);
+                Item it = new Item();
+                it.id = String.valueOf(id);
+                it.name = c.getString(1);
+                it.path = c.getString(2);
+                it.mime = c.getString(3);
+                it.size = c.getLong(4);
+                String bid = c.getString(5);
+                it.bucketId = bid == null ? "0" : bid;
+                String bname = c.getString(6);
+                it.bucketName = bname == null ? "Storage" : bname;
+                it.dateAdded = c.getLong(7);
+                it.isDoc = true;
+                it.uri = ContentUris.withAppendedId(files, id).toString();
+                out.add(it);
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
         return out;
     }
 
@@ -742,7 +1321,8 @@ public static class StorageBridge {
         o.put("thumb", it.uri);
         o.put("isVideo", it.isVideo);
         o.put("isAudio", it.isAudio);
-        o.put("mime", it.mime == null ? (it.isAudio ? "audio/mpeg" : it.isVideo ? "video/mp4" : "image/jpeg") : it.mime);
+        o.put("isDoc", it.isDoc);
+        o.put("mime", it.mime == null ? (it.isDoc ? "application/octet-stream" : it.isAudio ? "audio/mpeg" : it.isVideo ? "video/mp4" : "image/jpeg") : it.mime);
         o.put("sizeFormatted", formatSize(it.size));
         o.put("sizeBytes", it.size);
         o.put("dateMs", it.dateAdded * 1000L);

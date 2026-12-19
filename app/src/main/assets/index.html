@@ -1248,6 +1248,28 @@
     .tray-cell-inner img { opacity: 0; transition: opacity 0.25s; }
     .tray-cell-inner img.thumb-ready { opacity: 1; }
     .tray-cell-inner img.thumb-failed { opacity: 0; }
+    /* ===== v48: documents: reader and editor ===== */
+    #docModal { display: none; position: fixed; inset: 0; z-index: 80; background: #060e1c; flex-direction: column; }
+    #docModal.open { display: flex; }
+    #docModal [hidden] { display: none !important; }
+    .doc-top { display: flex; align-items: center; gap: 6px; padding: 10px; border-bottom: 1px solid rgba(var(--accent-rgb),0.3); }
+    .doc-top button { min-width: 40px; height: 40px; padding: 0 8px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.5); background: rgba(6,14,28,0.75); color: #e6f7ff; font-size: 1rem; }
+    .doc-title { flex: 1; min-width: 0; color: var(--accent); font-weight: 700; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .doc-sheets { display: flex; gap: 6px; overflow-x: auto; padding: 8px 10px; }
+    .doc-sheets:empty { display: none; }
+    .doc-sheets button { flex: 0 0 auto; padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(var(--accent-rgb),0.35); background: #0b1324; color: #cfe9ff; font-size: 0.8rem; }
+    .doc-sheets button.active { border-color: var(--accent); background: rgba(var(--accent-rgb),0.25); color: #fff; font-weight: 700; }
+    .doc-body { flex: 1; overflow: auto; padding: 12px; -webkit-overflow-scrolling: touch; }
+    .doc-status { color: #9cb3d1; padding: 30px 10px; text-align: center; }
+    .doc-para { color: #e6f7ff; margin: 0 0 10px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+    .doc-pre { color: #e6f7ff; white-space: pre-wrap; word-break: break-word; font-size: 0.85rem; margin: 0; }
+    .doc-edit { width: 100%; min-height: 70vh; box-sizing: border-box; background: #0b1324; color: #e6f7ff; border: 1px solid rgba(var(--accent-rgb),0.4); border-radius: 10px; padding: 10px; font: 0.9rem/1.5 ui-monospace, Menlo, Consolas, monospace; }
+    .doc-table-wrap { overflow: auto; max-width: 100%; }
+    .doc-table { border-collapse: collapse; font-size: 0.8rem; color: #e6f7ff; }
+    .doc-table td { border: 1px solid rgba(var(--accent-rgb),0.25); padding: 4px 6px; min-width: 80px; max-width: 260px; }
+    .doc-table input { width: 100%; box-sizing: border-box; background: transparent; color: #e6f7ff; border: 0; padding: 0; font: inherit; min-width: 80px; }
+    .doc-table input:disabled { color: #9cb3d1; font-style: italic; }
+    .doc-page { display: block; width: 100%; min-height: 60vh; margin: 0 0 12px; background: #fff; border-radius: 6px; }
     /* ===== v30: info, mind map, properties, aligned sort ===== */
     .tray-search-row { display: flex; gap: 8px; align-items: center; }
     .tray-search-row input { flex: 1; min-width: 0; width: auto; }
@@ -1458,6 +1480,7 @@
           <button type="button" class="type-opt" data-ttype="image">Photos</button>
           <button type="button" class="type-opt" data-ttype="video">Videos</button>
           <button type="button" class="type-opt" data-ttype="audio">Audio</button>
+          <button type="button" class="type-opt" data-ttype="doc">Documents</button>
         </div>
       </div>
       <button id="traySelectToggleBtn" type="button" style="display:none;"></button>
@@ -1562,6 +1585,19 @@
         <button id="svInfo" type="button" title="Properties">ℹ</button>
       </div>
     </div>
+  </div>
+
+  <!-- Documents: reader and editor (PDF, Word, Excel, CSV, text) -->
+  <div id="docModal" aria-label="Document reader and editor">
+    <div class="doc-top">
+      <button id="docClose" type="button" title="Close">✕</button>
+      <span id="docTitle" class="doc-title">Document</span>
+      <button id="docShare" type="button" title="Open in another app">📤</button>
+      <button id="docEditBtn" type="button" title="Edit">✏️</button>
+      <button id="docSaveBtn" type="button" title="Save" hidden>💾</button>
+    </div>
+    <div id="docSheets" class="doc-sheets"></div>
+    <div id="docBody" class="doc-body"></div>
   </div>
 
   <!-- Drawer Backdrop -->
@@ -1834,6 +1870,7 @@
       else if (name === 'dest') $('closeDestModalBtn').click();
       else if (name === 'stage') openFolderTray();
       else if (name === 'games') closeGames();
+      else if (name === 'doc') $('docClose').click();
     }
     window.addEventListener('popstate', () => {
       if (skipPop > 0) { skipPop--; return; }
@@ -2074,7 +2111,7 @@
         contentUri: raw.contentUri || raw.url || '',
         url: raw.url || raw.contentUri || '',
         thumb: raw.thumb || raw.url || '',
-        type: raw.isAudio ? 'audio' : (raw.isVideo ? 'video' : 'image'),
+        type: raw.isDoc ? 'doc' : (raw.isAudio ? 'audio' : (raw.isVideo ? 'video' : 'image')),
         mime: raw.mime || (raw.isAudio ? 'audio/mpeg' : (raw.isVideo ? 'video/mp4' : 'image/jpeg')),
         sizeFormatted: raw.sizeFormatted || '',
         sizeBytes: typeof raw.sizeBytes === 'number' ? raw.sizeBytes : 0,
@@ -2382,6 +2419,223 @@
       svToast('Speed ' + SV_SPEEDS[i] + '×');
       svShowUi();
     };
+    // ===== Documents: reader and editor (PDF, Word, Excel, CSV, text) =====
+    const docState = { item: null, kind: '', editing: false, model: null };
+    const DOC_KIND_BY_EXT = { pdf: 'pdf', docx: 'docx', xlsx: 'xlsx', csv: 'csv', txt: 'text' };
+    function docExt(item) { return String((item && item.name) || '').split('.').pop().toLowerCase(); }
+    function docEsc(s) {
+      return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+    function docCall(name, ...args) {
+      const b = window.AndroidDirectStorage;
+      if (!b || typeof b[name] !== 'function') return { ok: false, error: 'Open this in the Aetheria app' };
+      try { return JSON.parse(b[name](...args)); } catch (e) { return { ok: false, error: String(e) }; }
+    }
+    function docPathUri(item) { return [item.path || '', item.contentUri || item.url || '']; }
+    function colName(c) {
+      let s = '';
+      c += 1;
+      while (c > 0) { const m = (c - 1) % 26; s = String.fromCharCode(65 + m) + s; c = Math.floor((c - 1) / 26); }
+      return s;
+    }
+    function parseCsv(text) {
+      const rows = [];
+      let row = [], field = '', q = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (q) {
+          if (ch === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else q = false; }
+          else field += ch;
+        } else if (ch === '"') q = true;
+        else if (ch === ',') { row.push(field); field = ''; }
+        else if (ch === '\n') { row.push(field); rows.push(row); row = []; field = ''; }
+        else if (ch !== '\r') field += ch;
+      }
+      if (field !== '' || row.length) { row.push(field); rows.push(row); }
+      return rows;
+    }
+    function csvTable(text) {
+      const rows = parseCsv(text);
+      if (!rows.length) return '<div class="doc-status">This file is empty.</div>';
+      const cols = rows.reduce((a, r) => Math.max(a, r.length), 1);
+      let html = '<div class="doc-table-wrap"><table class="doc-table"><tbody>';
+      rows.forEach(r => {
+        html += '<tr>';
+        for (let c = 0; c < cols; c++) html += `<td>${docEsc(r[c] || '')}</td>`;
+        html += '</tr>';
+      });
+      return html + '</tbody></table></div>';
+    }
+
+    function openDoc(item) {
+      const kind = DOC_KIND_BY_EXT[docExt(item)] || 'legacy';
+      docState.item = item; docState.kind = kind; docState.editing = false; docState.model = null;
+      $('docTitle').textContent = item.name || 'Document';
+      $('docEditBtn').hidden = kind === 'legacy' || kind === 'pdf';
+      $('docSaveBtn').hidden = true;
+      $('docSheets').innerHTML = '';
+      $('docBody').innerHTML = '<div class="doc-status">Loading…</div>';
+      $('docBody').scrollTop = 0;
+      $('docModal').classList.add('open');
+      pushLayer('doc');
+      setTimeout(loadDoc, 30);
+    }
+
+    function loadDoc() {
+      const it = docState.item;
+      if (!it) return;
+      const [path, uri] = docPathUri(it);
+      const kind = docState.kind;
+      if (kind === 'legacy') {
+        $('docBody').innerHTML = `<div class="doc-status">Old ${docEsc(docExt(it).toUpperCase())} files open in another app. Tap 📤 at the top.</div>`;
+        return;
+      }
+      if (kind === 'pdf') return loadPdf(path, uri);
+      let r;
+      if (kind === 'csv' || kind === 'text') { r = docCall('docReadText', path, uri); if (r.ok) docState.model = { text: r.text || '' }; }
+      else if (kind === 'docx') { r = docCall('docReadDocx', path, uri); if (r.ok) docState.model = { paras: r.paras || [] }; }
+      else if (kind === 'xlsx') { r = docCall('docReadXlsx', path, uri); if (r.ok) docState.model = { sheets: r.sheets || [], cur: 0 }; }
+      if (!r || !r.ok) {
+        $('docBody').innerHTML = `<div class="doc-status">This file could not be opened: ${docEsc(r && r.error)}</div>`;
+        return;
+      }
+      renderDoc();
+    }
+
+    function loadPdf(path, uri) {
+      const body = $('docBody');
+      const r = docCall('pdfPageCount', path, uri);
+      if (!r.ok) { body.innerHTML = `<div class="doc-status">This PDF could not be opened: ${docEsc(r.error)}</div>`; return; }
+      if (!r.pages) { body.innerHTML = '<div class="doc-status">This PDF has no pages.</div>'; return; }
+      body.innerHTML = '';
+      const width = Math.min(1200, Math.round((window.innerWidth || 400) * 2));
+      const io = new IntersectionObserver(entries => {
+        entries.forEach(en => {
+          if (!en.isIntersecting) return;
+          io.unobserve(en.target);
+          const pr = docCall('pdfPageImage', path, uri, Number(en.target.dataset.page), width);
+          if (pr.ok) en.target.src = pr.url;
+        });
+      }, { root: body, rootMargin: '600px 0px' });
+      for (let i = 0; i < r.pages; i++) {
+        const img = document.createElement('img');
+        img.className = 'doc-page';
+        img.alt = '';
+        img.dataset.page = String(i);
+        body.appendChild(img);
+        io.observe(img);
+      }
+    }
+
+    function renderDoc() {
+      const body = $('docBody'), m = docState.model;
+      $('docSaveBtn').hidden = !docState.editing;
+      $('docEditBtn').textContent = docState.editing ? '👁' : '✏️';
+      $('docEditBtn').title = docState.editing ? 'Read' : 'Edit';
+      $('docSheets').innerHTML = '';
+      if (!m) return;
+      if (docState.kind === 'xlsx') {
+        $('docSheets').innerHTML = m.sheets.map((s, i) =>
+          `<button type="button" data-sheet="${i}" class="${i === m.cur ? 'active' : ''}">${docEsc(s.name)}</button>`).join('');
+        renderSheet();
+        return;
+      }
+      if (docState.editing) {
+        body.innerHTML = '<textarea id="docText" class="doc-edit" spellcheck="false"></textarea>';
+        $('docText').value = docState.kind === 'docx' ? m.paras.join('\n') : m.text;
+      } else if (docState.kind === 'docx') {
+        body.innerHTML = m.paras.map(p => `<p class="doc-para">${docEsc(p) || '&nbsp;'}</p>`).join('') || '<div class="doc-status">This document is empty.</div>';
+      } else if (docState.kind === 'csv') {
+        body.innerHTML = csvTable(m.text);
+      } else {
+        body.innerHTML = `<pre class="doc-pre">${docEsc(m.text)}</pre>`;
+      }
+    }
+
+    function renderSheet() {
+      const m = docState.model, sh = m.sheets[m.cur], body = $('docBody');
+      if (!sh || !sh.rows.length) { body.innerHTML = '<div class="doc-status">This sheet is empty.</div>'; return; }
+      const formulas = new Set(sh.formulas || []);
+      const cols = sh.rows.reduce((a, r) => Math.max(a, r.length), 1);
+      let html = '<div class="doc-table-wrap"><table class="doc-table"><tbody>';
+      sh.rows.forEach((row, r) => {
+        html += '<tr>';
+        for (let c = 0; c < cols; c++) {
+          const v = row[c] == null ? '' : String(row[c]);
+          if (docState.editing) {
+            const ro = formulas.has(colName(c) + (r + 1));
+            html += `<td><input data-r="${r}" data-c="${c}" value="${docEsc(v)}"${ro ? ' disabled title="Formula: kept as it is"' : ''}></td>`;
+          } else {
+            html += `<td>${docEsc(v)}</td>`;
+          }
+        }
+        html += '</tr>';
+      });
+      body.innerHTML = html + '</tbody></table></div>';
+    }
+
+    function syncDocEditor() {
+      const ta = $('docText');
+      if (!ta || !docState.model) return;
+      if (docState.kind === 'docx') docState.model.paras = ta.value.split('\n');
+      else docState.model.text = ta.value;
+    }
+
+    function saveDoc() {
+      const it = docState.item;
+      if (!it) return;
+      const [path, uri] = docPathUri(it);
+      const ta = $('docText');
+      let r;
+      if (docState.kind === 'csv' || docState.kind === 'text') r = docCall('docSaveText', path, uri, ta ? ta.value : docState.model.text);
+      else if (docState.kind === 'docx') r = docCall('docSaveDocx', path, uri, ta ? ta.value : docState.model.paras.join('\n'));
+      else if (docState.kind === 'xlsx') {
+        const sheets = docState.model.sheets.map(s => ({ name: s.name, rows: s.rows.map(row => Array.from(row, v => (v == null ? '' : String(v)))) }));
+        r = docCall('docSaveXlsx', path, uri, JSON.stringify(sheets));
+      }
+      if (!r || !r.ok) { showDelToast('Not saved: ' + ((r && r.error) || 'unknown error')); return; }
+      showDelToast('Saved');
+      docState.editing = false;
+      loadDoc();
+    }
+
+    $('docClose').onclick = () => {
+      $('docModal').classList.remove('open');
+      $('docBody').innerHTML = '';
+      $('docSheets').innerHTML = '';
+      docState.item = null; docState.model = null; docState.editing = false;
+      popLayer('doc');
+    };
+    $('docEditBtn').onclick = () => {
+      if (docState.editing) syncDocEditor();
+      docState.editing = !docState.editing;
+      renderDoc();
+    };
+    $('docSaveBtn').onclick = () => saveDoc();
+    $('docShare').onclick = () => {
+      const it = docState.item;
+      if (!it) return;
+      try {
+        if (window.AndroidDirectStorage && typeof AndroidDirectStorage.shareMedia === 'function') {
+          AndroidDirectStorage.shareMedia(it.contentUri || it.url, it.path || '', it.mime || '*/*');
+        }
+      } catch (e) {}
+    };
+    $('docSheets').addEventListener('click', e => {
+      const b = e.target.closest('button[data-sheet]');
+      if (!b || !docState.model) return;
+      docState.model.cur = Number(b.dataset.sheet);
+      renderDoc();
+    });
+    $('docBody').addEventListener('input', e => {
+      const t = e.target, m = docState.model;
+      if (!m || !m.sheets || t.dataset.r === undefined) return;
+      const sh = m.sheets[m.cur];
+      const r = Number(t.dataset.r), c = Number(t.dataset.c);
+      sh.rows[r] = sh.rows[r] || [];
+      sh.rows[r][c] = t.value;
+    });
+
     // Full screen: native immersive mode (hides the system bars). The browser fullscreen API does not work inside the app.
     function nativeImmersive(on) {
       try { if (window.AndroidDirectStorage && typeof AndroidDirectStorage.setImmersive === 'function') AndroidDirectStorage.setImmersive(on); } catch (e) {}
@@ -2748,7 +3002,7 @@
 
     state.trayType = 'all';
     function trayTypeOk(item) { return state.trayType === 'all' || item.type === state.trayType; }
-    const TRAY_TYPE_LABELS = { all: 'All', image: 'Photos', video: 'Videos', audio: 'Audio' };
+    const TRAY_TYPE_LABELS = { all: 'All', image: 'Photos', video: 'Videos', audio: 'Audio', doc: 'Documents' };
     function setTrayType(t) {
       state.trayType = t;
       document.querySelectorAll('.type-opt').forEach(b => b.classList.toggle('active', b.dataset.ttype === t));
@@ -2788,7 +3042,14 @@
         const inner = document.createElement('div');
         inner.className = 'tray-cell-inner';
 
-        if (item.type === 'audio') {
+        if (item.type === 'doc') {
+          const dext = docExt(item);
+          const dglyph = { pdf: '📕', docx: '📘', doc: '📘', xlsx: '📗', xls: '📗', csv: '📗', txt: '📄' }[dext] || '📄';
+          inner.classList.add('audio-tile');
+          inner.innerHTML = '<span class="audio-glyph"></span><span class="audio-ext"></span>';
+          inner.querySelector('.audio-glyph').textContent = dglyph;
+          inner.querySelector('.audio-ext').textContent = (dext || 'doc').toUpperCase();
+        } else if (item.type === 'audio') {
           inner.classList.add('audio-tile');
           const ext0 = itemExt(item);
           inner.innerHTML = '<span class="audio-glyph">🎵</span><span class="audio-ext"></span>';
@@ -2862,7 +3123,7 @@
         meta.innerHTML = '<div class="tm-name"></div><div class="tm-sub"></div><div class="tm-type"></div>';
         meta.querySelector('.tm-name').textContent = item.name || 'Media';
         meta.querySelector('.tm-sub').textContent = [fmtDateTime(item.dateMs), item.sizeFormatted || ''].filter(Boolean).join('  ·  ');
-        meta.querySelector('.tm-type').textContent = (ext ? ext.toUpperCase() : (item.type || 'file')) + '  ·  ' + (item.type === 'audio' ? 'Audio' : item.type === 'video' ? 'Video' : 'Photo');
+        meta.querySelector('.tm-type').textContent = (ext ? ext.toUpperCase() : (item.type || 'file')) + '  ·  ' + (item.type === 'doc' ? 'Document' : item.type === 'audio' ? 'Audio' : item.type === 'video' ? 'Video' : 'Photo');
         cell.appendChild(meta);
 
         // Single click vs Double click handler (Requirement 1 & 2)
@@ -2878,7 +3139,9 @@
             // DOUBLE CLICK detected!
             clearTimeout(clickTimer);
             clickTimer = null;
-            if (item.type === 'audio') {
+            if (item.type === 'doc') {
+              openDoc(item);
+            } else if (item.type === 'audio') {
               playExternal(item);
             } else if (item.type === 'video') {
               // Double click video -> open fullscreen with sound
@@ -2895,7 +3158,9 @@
             clickTimer = setTimeout(() => {
               clickTimer = null;
               // SINGLE CLICK detected!
-              if (item.type === 'audio' || needsExternalPlayer(item)) {
+              if (item.type === 'doc') {
+                openDoc(item);
+              } else if (item.type === 'audio' || needsExternalPlayer(item)) {
                 playExternal(item);
               } else if (item.type === 'video') {
                 // Single click video -> play/pause inline inside the tray tile
@@ -3093,7 +3358,7 @@
     }
 
     function getCurrentList() {
-      return (state.items || []).filter(it => it.type !== 'audio');
+      return (state.items || []).filter(it => it.type !== 'audio' && it.type !== 'doc');
     }
 
     function pickAnimationClass() {
@@ -4389,7 +4654,7 @@
       ['Viewing', ['Single, 3D carousel and 3D spatial stage modes', 'Zoom, pinch and fit options', 'Whole-photo view on shaped frames']],
       ['Video', ['Tap: play or pause, then the controls appear (they hide after a few seconds)', 'Double-tap: reset zoom; pinch to zoom, drag to pan', 'Swipe ←→: skip 30 s (long swipe 1 min)', 'Centre of screen, swipe ↕: left half brightness, right half volume', 'Top bar: ✕ close, 🔓 lock the screen (touch is ignored until unlocked)', 'Under the time bar: ⏮ previous, ⏭ next, 🔁 loop, 1× speed, ⟷ horizontal lock, 🔄 auto rotate, ⛶ full screen, 📺 share to TV, ℹ file info', 'Fill / Fit / Stretch: the button at the end of the time bar', 'When a video ends it plays the next one in the folder (auto next), unless loop is on', 'MKV and other formats open in the built-in player: ⧉ minimize, 🔁 repeat, 🔄 rotate, ℹ info, and the same gestures']],
       ['Menu ☰', ['Tray View, Studio controls, Theme and colour', 'Folders and friend-room sync', 'Games: Tic-Tac-Toe, 2048, Memory Match']],
-      ['Files', ['Select several to view in the stage', 'Copy, move, create folder, delete', 'ℹ shows name, size, date, location']],
+      ['Files', ['Select several to view in the stage', 'Copy, move, create folder, delete', 'ℹ shows name, size, date, location', 'Documents filter: PDF, Word, Excel, CSV and text. Tap a file to read it; ✏️ edits, 💾 saves', 'Edits keep the file layout (Word and Excel); the first save of each file keeps a backup in the app', 'Old .doc and .xls files open in another app (📤)']],
     ];
     function renderGuide() {
       const branches = GUIDE.map(b => '<div class="mm-branch"><div class="mm-title">' + b[0] + '</div><ul>' +
