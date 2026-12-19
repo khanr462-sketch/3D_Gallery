@@ -2412,7 +2412,9 @@ public static class StorageBridge {
         }
         List<Item> out = new ArrayList<>();
         for (Item it : all) {
-            if (bucketId == null || bucketId.equals(it.bucketId)) out.add(it);
+            // Folder lists pass the folder's path; documents also carry a hash key, so match either
+            String parent = it.path == null ? null : new File(it.path).getParent();
+            if (bucketId == null || bucketId.equals(it.bucketId) || bucketId.equals(parent)) out.add(it);
         }
         return out;
     }
