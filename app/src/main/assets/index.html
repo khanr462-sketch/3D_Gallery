@@ -1243,6 +1243,14 @@
     #svTools { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 4px 10px 2px; }
     #svTools button { min-width: 40px; height: 38px; padding: 0 8px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.5); background: rgba(6,14,28,0.75); color: #e6f7ff; font-size: 1rem; }
     #svTools button.on { background: rgba(var(--accent-rgb),0.35); }
+    #svLoop { position: relative; font-size: 1.25rem; }
+    #svLoop:not(.on) { opacity: 0.4; }
+    #svLoop .loop-one { display: none; position: absolute; top: -7px; right: -7px; min-width: 16px; padding: 0 4px; border-radius: 8px; font-size: 0.6rem; font-weight: 800; line-height: 16px; text-align: center; background: var(--accent); color: #001018; }
+    #svLoop.on .loop-one { display: inline-block; }
+    #svTools .sv-extra { display: none; }
+    #svTools.more .sv-extra { display: inline-flex; }
+    #svSkip { display: flex; justify-content: center; gap: 28px; padding: 4px 10px 0; }
+    #svSkip button { min-width: 84px; height: 34px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.5); background: rgba(6,14,28,0.75); color: #e6f7ff; font-weight: 700; }
     #svSpeed { font-size: 0.8rem !important; font-weight: 700; }
     /* Thumbnails: dark tile until the picture loads; no broken-image icon or file name */
     .tray-cell-inner img { opacity: 0; transition: opacity 0.25s; }
@@ -1619,6 +1627,7 @@
     <div class="sv-top" id="svTop">
       <button id="closeSoundVideoBtn" type="button" title="Close">✕</button>
       <span id="soundVideoTitle" class="sv-title">Video</span>
+      <button id="svInfo" type="button" title="Properties">ℹ</button>
       <button id="svLock" type="button" title="Lock screen">🔓</button>
     </div>
     <div id="svStage">
@@ -1634,16 +1643,20 @@
         <span id="svRight" class="sv-time">0:00</span>
         <button id="svFit" type="button" class="sv-fit" title="Screen size">Fill</button>
       </div>
+      <div id="svSkip">
+        <button id="svBack5" type="button" title="Back 5 seconds">−5</button>
+        <button id="svFwd15" type="button" title="Forward 15 seconds">+15</button>
+      </div>
       <div id="svTools">
+        <button id="svLoop" type="button" title="Repeat this video">♾<span class="loop-one">1</span></button>
+        <button id="svSpeed" type="button" title="Playback speed">1×</button>
         <button id="svPrev" type="button" title="Previous video">⏮</button>
         <button id="svNext" type="button" title="Next video">⏭</button>
-        <button id="svLoop" type="button" title="Loop">🔁</button>
-        <button id="svSpeed" type="button" title="Playback speed">1×</button>
-        <button id="svLand" type="button" title="Horizontal lock">⟷</button>
-        <button id="svAuto" type="button" title="Auto rotate">🔄</button>
         <button id="svFs" type="button" title="Fullscreen">⛶</button>
-        <button id="svCast" type="button" title="Share screen to TV">📺</button>
-        <button id="svInfo" type="button" title="Properties">ℹ</button>
+        <button id="svMore" type="button" title="More">⋯</button>
+        <button id="svLand" class="sv-extra" type="button" title="Horizontal lock">⟷</button>
+        <button id="svAuto" class="sv-extra" type="button" title="Auto rotate">🔄</button>
+        <button id="svCast" class="sv-extra" type="button" title="Share screen to TV">📺</button>
       </div>
     </div>
   </div>
@@ -2635,6 +2648,7 @@
       const it = list[sv.idx];
       sv.item = it;
       sv.scale = 1; sv.panX = 0; sv.panY = 0; svApply();
+      if ($('svLoop') && svPlayer()) $('svLoop').classList.toggle('on', !!svPlayer().loop);
       $('soundVideoTitle').textContent = (sv.idx + 1) + '/' + list.length + ' · ' + it.name + (it.sizeFormatted ? ' (' + it.sizeFormatted + ')' : '');
       const p = svPlayer();
       p.src = it.url; p.muted = false; p.volume = 1.0;
@@ -2705,6 +2719,16 @@
       svToast(p.loop ? 'Loop on' : 'Loop off');
       svShowUi();
     };
+    function svSkip(sec) {
+      const p = svPlayer();
+      if (!p) return;
+      const max = isFinite(p.duration) ? p.duration : Infinity;
+      p.currentTime = Math.max(0, Math.min(max, (p.currentTime || 0) + sec));
+      svShowUi();
+    }
+    $('svBack5').onclick = () => svSkip(-5);
+    $('svFwd15').onclick = () => svSkip(15);
+    $('svMore').onclick = () => { $('svTools').classList.toggle('more'); svShowUi(); };
     $('svPrev').onclick = () => { svLoad(sv.idx - 1); };
     $('svNext').onclick = () => { svLoad(sv.idx + 1); };
     const SV_SPEEDS = [1, 1.25, 1.5, 2, 0.75];
