@@ -38,6 +38,7 @@ import com.google.mlkit.vision.text.Text;
 import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.TextRecognizer;
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+import com.tom_roush.pdfbox.text.TextPosition;
 import android.graphics.Rect;
 import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
@@ -1561,9 +1562,31 @@ public static class StorageBridge {
         return out[0];
     }
 
-    private static Element textRun(Document d, String text, int halfPoints) {
+    /** A word on a page, in points on an A4 page. */
+    private static final class PWord {
+        final double left;
+        double right;
+        String text;
+        boolean bold;
+
+        PWord(double left, double right, String text, boolean bold) {
+            this.left = left;
+            this.right = right;
+            this.text = text;
+            this.bold = bold;
+        }
+    }
+
+    /** A line on a page: its top, height, font size (points) and words. */
+    private static final class PLine {
+        double top, height, fontPt;
+        final List<PWord> words = new ArrayList<>();
+    }
+
+    private static Element textRun(Document d, String text, int halfPoints, boolean bold) {
         Element r = d.createElement("w:r");
         Element rPr = d.createElement("w:rPr");
+        if (bold) rPr.appendChild(d.createElement("w:b"));
         Element s1 = d.createElement("w:sz");
         s1.setAttribute("w:val", String.valueOf(halfPoints));
         rPr.appendChild(s1);
@@ -1584,49 +1607,132 @@ public static class StorageBridge {
         return r;
     }
 
-    /** Lays one OCR page out as Word paragraphs. Each line keeps its place (tab stops for columns), its size
-     *  (from the text height) and its gap from the line above. */
-    private static void ocrPageParagraphs(Document d, Element body, Text ocr, int pageW, boolean newPage) {
-        double scale = 595.0 / pageW; // points per pixel (A4 is 595 points wide)
-        List<Text.Line> lines = new ArrayList<>();
-        if (ocr != null) {
-            for (Text.TextBlock block : ocr.getTextBlocks()) lines.addAll(block.getLines());
+    private static boolean isBold(TextPosition g) {
+        try {
+            String n = g.getFont() == null ? null : g.getFont().getName();
+            return n != null && n.toLowerCase(Locale.ROOT).contains("bold");
+        } catch (Exception e) {
+            return false;
         }
-        lines.removeIf(l -> l.getBoundingBox() == null || l.getText().trim().isEmpty());
-        lines.sort((a, b) -> Integer.compare(a.getBoundingBox().top, b.getBoundingBox().top));
+    }
+
+    /** The page's own text: each word with its position, size and bold, in points on an A4 page.
+     *  Empty when the page has no text (a scan). */
+    private static List<PLine> digitalLines(PDDocument pdf, int page) throws IOException {
+        final List<TextPosition> glyphs = new ArrayList<>();
+        PDFTextStripper stripper = new PDFTextStripper() {
+            @Override
+            protected void processTextPosition(TextPosition text) {
+                glyphs.add(text);
+            }
+        };
+        stripper.setStartPage(page);
+        stripper.setEndPage(page);
+        stripper.getText(pdf);
+        List<PLine> out = new ArrayList<>();
+        if (glyphs.isEmpty()) return out;
+        double scale = 595.0 / pdf.getPage(page - 1).getMediaBox().getWidth();
+        glyphs.sort((a, b) -> Float.compare(a.getYDirAdj(), b.getYDirAdj()));
+        List<List<TextPosition>> rows = new ArrayList<>();
+        for (TextPosition g : glyphs) {
+            List<TextPosition> cur = rows.isEmpty() ? null : rows.get(rows.size() - 1);
+            if (cur == null || Math.abs(g.getYDirAdj() - cur.get(0).getYDirAdj()) > cur.get(0).getFontSizeInPt() * 0.5f) {
+                cur = new ArrayList<>();
+                rows.add(cur);
+            }
+            cur.add(g);
+        }
+        for (List<TextPosition> row : rows) {
+            row.sort((a, b) -> Float.compare(a.getXDirAdj(), b.getXDirAdj()));
+            float size = row.get(0).getFontSizeInPt();
+            PLine line = new PLine();
+            line.fontPt = Math.max(1, size * scale);
+            line.top = (row.get(0).getYDirAdj() - size * 0.8) * scale;
+            line.height = size * scale;
+            PWord word = null;
+            for (TextPosition g : row) {
+                String ch = g.getUnicode();
+                if (ch == null || ch.isEmpty()) continue;
+                double x = g.getXDirAdj() * scale;
+                double right = x + g.getWidthDirAdj() * scale;
+                boolean bold = isBold(g);
+                if (ch.trim().isEmpty()) {
+                    if (word != null) {
+                        word.text += " ";
+                        word.right = right;
+                    }
+                    continue;
+                }
+                if (word == null || x - word.right > g.getFontSizeInPt() * scale * 0.25) {
+                    word = new PWord(x, right, "", bold);
+                    line.words.add(word);
+                }
+                word.text += ch;
+                word.right = right;
+                word.bold |= bold;
+            }
+            for (PWord w : line.words) w.text = w.text.trim();
+            if (!line.words.isEmpty()) out.add(line);
+        }
+        return out;
+    }
+
+    /** The OCR result as lines in points on an A4 page (scale = points per pixel of the picture). */
+    private static List<PLine> ocrLines(Text ocr, double scale) {
+        List<PLine> out = new ArrayList<>();
+        if (ocr == null) return out;
+        for (Text.TextBlock block : ocr.getTextBlocks()) {
+            for (Text.Line ln : block.getLines()) {
+                Rect bb = ln.getBoundingBox();
+                if (bb == null || ln.getText().trim().isEmpty()) continue;
+                PLine line = new PLine();
+                line.top = bb.top * scale;
+                line.height = bb.height() * scale;
+                line.fontPt = Math.max(1, line.height / 1.2);
+                List<Text.Element> els = new ArrayList<>(ln.getElements());
+                els.removeIf(el -> el.getBoundingBox() == null);
+                els.sort((a, b) -> Integer.compare(a.getBoundingBox().left, b.getBoundingBox().left));
+                for (Text.Element el : els) {
+                    Rect eb = el.getBoundingBox();
+                    line.words.add(new PWord(eb.left * scale, eb.right * scale, el.getText(), false));
+                }
+                out.add(line);
+            }
+        }
+        return out;
+    }
+
+    /** Lays the lines of one page out as Word paragraphs: each line keeps its place (tab stops for columns),
+     *  its size and its gap from the line above. */
+    private static void layoutLines(Document d, Element body, List<PLine> lines, boolean newPage) {
+        lines.sort((a, b) -> Double.compare(a.top, b.top));
         double prevBottom = 0;
         boolean first = true;
-        for (Text.Line line : lines) {
-            Rect bb = line.getBoundingBox();
-            List<Text.Element> els = new ArrayList<>(line.getElements());
-            els.removeIf(e -> e.getBoundingBox() == null);
-            els.sort((a, b) -> Integer.compare(a.getBoundingBox().left, b.getBoundingBox().left));
-            if (els.isEmpty()) continue;
-            double gapPt = Math.max(0, (bb.top - prevBottom) * scale);
-            prevBottom = bb.bottom;
-            int halfPoints = (int) Math.max(12, Math.min(80, Math.round(bb.height() * scale / 0.6)));
-
+        for (PLine line : lines) {
+            if (line.words.isEmpty()) continue;
+            line.words.sort((a, b) -> Double.compare(a.left, b.left));
+            double gapPt = Math.max(0, line.top - prevBottom);
+            prevBottom = line.top + line.height;
+            int half = (int) Math.max(12, Math.min(80, Math.round(line.fontPt * 2)));
             List<Element> runs = new ArrayList<>();
             TreeSet<Integer> stops = new TreeSet<>();
             double prevRight = -1;
-            for (Text.Element el : els) {
-                Rect eb = el.getBoundingBox();
-                int x = (int) Math.round(eb.left * scale * 20) - OCR_MARGIN;
+            for (PWord w : line.words) {
+                int x = (int) Math.round(w.left * 20) - OCR_MARGIN;
                 if (prevRight < 0) {
                     if (x > 0) {
                         runs.add(tabRun(d));
                         stops.add(x);
                     }
-                } else if (eb.left - prevRight > eb.height() * 0.8 && x > 0) {
+                } else if (w.left - prevRight > line.fontPt * 0.8 && x > 0) {
                     runs.add(tabRun(d));
                     stops.add(x);
                 } else {
-                    runs.add(textRun(d, " ", halfPoints));
+                    runs.add(textRun(d, " ", half, false));
                 }
-                runs.add(textRun(d, el.getText(), halfPoints));
-                prevRight = eb.right;
+                runs.add(textRun(d, w.text, half, w.bold));
+                prevRight = w.right;
             }
-
             Element p = d.createElement("w:p");
             Element pPr = d.createElement("w:pPr");
             if (first && newPage) pPr.appendChild(d.createElement("w:pageBreakBefore"));
@@ -1701,10 +1807,14 @@ public static class StorageBridge {
                         text = stripper.getText(pdf);
                     }
                     if (sameLook) {
-                        Bitmap bmp = renderPageBitmap(renderer, i - 1, 1600);
-                        Text ocr = ocrPage(recognizer, bmp);
-                        ocrPageParagraphs(d, body, ocr, bmp.getWidth(), i > 1);
-                        bmp.recycle();
+                        List<PLine> lines = digitalLines(pdf, i);
+                        if (lines.isEmpty()) {
+                            Bitmap bmp = renderPageBitmap(renderer, i - 1, 1600);
+                            Text ocr = ocrPage(recognizer, bmp);
+                            lines = ocrLines(ocr, 595.0 / bmp.getWidth());
+                            bmp.recycle();
+                        }
+                        layoutLines(d, body, lines, i > 1);
                         continue;
                     }
                     if (text == null || text.trim().isEmpty()) {
@@ -1738,6 +1848,15 @@ public static class StorageBridge {
         try (FileOutputStream fos = new FileOutputStream(out)) {
             fos.write(writeZip(all));
         }
+    }
+
+    @JavascriptInterface
+    public String docPrintPdf(final String path, final String uri) {
+        return docStartJob("print", () -> {
+            File src = pdfSource(path, uri);
+            printPdf(src, sourceName(path, uri));
+            docJobDone("print", new JSONObject().put("ok", true));
+        });
     }
 
     @JavascriptInterface

@@ -2968,13 +2968,14 @@
       let html = '';
       if (kind === 'docx') html = `
         <button type="button" class="adv" data-view="read" title="Reading view">📖 Reading</button>
-        <button type="button" class="adv" data-view="print" title="Page view (print layout)">🗎 Page view</button>
+        <button type="button" class="adv" data-view="print" title="Print view (page layout, opens the print dialog from here)">🖨 Print view</button>
         <button type="button" data-act="pdf" title="Save as PDF next to the file and share it">📄 Save PDF</button>
         <button type="button" data-act="print" title="Print">🖨 Print</button>`;
       else if (kind === 'pdf') html = `
         <button type="button" data-act="toword" title="Word file that looks like this PDF, with the text read by OCR (editable and searchable)">🔍 Same look (OCR)</button>
         <button type="button" data-act="toedit" title="Word file with editable text">✏️ Editable Word</button>
-        <button type="button" data-act="toimg" title="Save each page as a picture">🖼 To images</button>`;
+        <button type="button" data-act="toimg" title="Save each page as a picture">🖼 To images</button>
+        <button type="button" data-act="printpdf" title="Print with the system print dialog">🖨 Print</button>`;
       $('docViewBar').innerHTML = html;
       $('docViewBar').hidden = !html;
     }
@@ -2988,8 +2989,8 @@
       if (!it) return;
       if ((act === 'pdf' || act === 'print') && docState.editing && !saveDoc()) return;
       const [path, uri] = docPathUri(it);
-      const fn = { pdf: 'docExportPdf', print: 'docPrint', toword: 'pdfToWord', toedit: 'pdfToWord', toimg: 'pdfToImages' }[act];
-      const msg = { pdf: 'Making PDF…', print: 'Preparing print…', toword: 'Converting to Word…', toedit: 'Converting to editable Word…', toimg: 'Saving page pictures…' }[act];
+      const fn = { pdf: 'docExportPdf', print: 'docPrint', toword: 'pdfToWord', toedit: 'pdfToWord', toimg: 'pdfToImages', printpdf: 'docPrintPdf' }[act];
+      const msg = { pdf: 'Making PDF…', print: 'Preparing print…', toword: 'Converting to Word…', toedit: 'Converting to editable Word…', toimg: 'Saving page pictures…', printpdf: 'Preparing print…' }[act];
       const args = act === 'toword' ? [true] : act === 'toedit' ? [false] : [];
       const r = docCall(fn, path, uri, ...args);
       if (!r.ok) { showDelToast(r.error || 'Not possible on this device'); return; }
