@@ -1416,6 +1416,7 @@
       border-radius:0 14px 14px 0; transition:opacity .15s; }
     .edge-hi.right { left:auto; right:0; border-radius:14px 0 0 14px; }
     .tray-folder-row.selected { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.25); box-shadow: 0 0 14px var(--accent-glow); }
+    .html-preview { display: block; width: 100%; min-height: 75vh; border: 0; border-radius: 8px; background: #fff; }
     .pp-deck { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 10px 8px 24px; background: #2b2b2b; }
     .pp-slide { position: relative; overflow: hidden; flex-shrink: 0; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
     .pp-shape { position: absolute; box-sizing: border-box; }
@@ -2747,7 +2748,7 @@
     };
     // ===== Documents: reader and editor (PDF, Word, Excel, CSV, text) =====
     const docState = { item: null, kind: '', editing: false, model: null, view: 'normal' };
-    const DOC_KIND_BY_EXT = { pdf: 'pdf', docx: 'docx', xlsx: 'xlsx', csv: 'csv', txt: 'text', pptx: 'pptx', ppt: 'pptx' };
+    const DOC_KIND_BY_EXT = { pdf: 'pdf', docx: 'docx', xlsx: 'xlsx', csv: 'csv', txt: 'text', pptx: 'pptx', ppt: 'pptx', html: 'html', htm: 'html' };
     function docExt(item) { return String((item && item.name) || '').split('.').pop().toLowerCase(); }
     function docEsc(s) {
       return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -2859,17 +2860,21 @@
       if (sh.paras && sh.paras.length) {
         d.classList.add('pp-text');
         d.style.padding = `${(sh.ins == null ? 7.2 : sh.ins) * s}px`;
+        if (sh.clip) d.style.overflow = 'hidden';
         d.style.justifyContent = sh.anchor === 'ctr' ? 'center' : (sh.anchor === 'b' ? 'flex-end' : 'flex-start');
         sh.paras.forEach(p => {
           const pe = document.createElement('div');
           pe.style.textAlign = p.align || 'left';
-          if (!p.runs || !p.runs.length) pe.style.height = ((p.size || 12) * s * 1.2) + 'px';
+          pe.style.marginTop = ((p.before || 0) * s) + 'px';
+          pe.style.marginBottom = ((p.after || 0) * s) + 'px';
+          pe.style.lineHeight = String((p.lh || 1.2) * (sh.ls || 1));
+          if (!p.runs || !p.runs.length) pe.style.height = ((p.size || 12) * (sh.fs || 1) * s * 1.2) + 'px';
           (p.runs || []).forEach(r => {
             if (r.br) { pe.appendChild(document.createElement('br')); return; }
             const sp = document.createElement('span');
             sp.textContent = r.text || '';
             sp.style.color = r.color || '#000';
-            sp.style.fontSize = ((r.size || 12) * s) + 'px';
+            sp.style.fontSize = ((r.size || 12) * (sh.fs || 1) * s) + 'px';
             if (r.bold) sp.style.fontWeight = '700';
             if (r.italic) sp.style.fontStyle = 'italic';
             if (r.font) sp.style.fontFamily = `"${String(r.font).replace(/["\\]/g, '')}", sans-serif`;
@@ -2899,7 +2904,7 @@
         return;
       }
       let r;
-      if (kind === 'csv' || kind === 'text') { r = docCall('docReadText', path, uri); if (r.ok) docState.model = { text: r.text || '' }; }
+      if (kind === 'csv' || kind === 'text' || kind === 'html') { r = docCall('docReadText', path, uri); if (r.ok) docState.model = { text: r.text || '' }; }
       else if (kind === 'docx') { r = docCall('docReadDocxRich', path, uri); if (r.ok) docState.model = { blocks: r.paras || [] }; }
       else if (kind === 'xlsx') { r = docCall('docReadXlsx', path, uri); if (r.ok) docState.model = { sheets: r.sheets || [], cur: 0 }; }
       if (!r || !r.ok) {
@@ -3184,6 +3189,16 @@
         renderSheet();
         return;
       }
+      if (docState.kind === 'html' && !docState.editing) {
+        // The page as it is shown in a browser (its scripts run, but it cannot reach the app)
+        const frame = document.createElement('iframe');
+        frame.className = 'html-preview';
+        frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+        frame.srcdoc = m.text || '';
+        body.innerHTML = '';
+        body.appendChild(frame);
+        return;
+      }
       if (docState.editing) {
         body.innerHTML = '<textarea id="docText" class="doc-edit" spellcheck="false"></textarea>';
         $('docText').value = docState.kind === 'docx' ? m.paras.join('\n') : m.text;
@@ -3232,7 +3247,7 @@
       const [path, uri] = docPathUri(it);
       const ta = $('docText');
       let r;
-      if (docState.kind === 'csv' || docState.kind === 'text') r = docCall('docSaveText', path, uri, ta ? ta.value : docState.model.text);
+      if (docState.kind === 'csv' || docState.kind === 'text' || docState.kind === 'html') r = docCall('docSaveText', path, uri, ta ? ta.value : docState.model.text);
       else if (docState.kind === 'docx') r = docCall('docSaveDocxRich', path, uri, JSON.stringify({ paras: collectRich() }));
       else if (docState.kind === 'xlsx') {
         const sheets = docState.model.sheets.map(s => ({ name: s.name, rows: s.rows.map(row => Array.from(row, v => (v == null ? '' : String(v)))) }));
@@ -3810,7 +3825,7 @@
 
         if (item.type === 'doc' || item.type === 'file') {
           const dext = docExt(item);
-          const dglyph = { pdf: '📕', docx: '📘', doc: '📘', xlsx: '📗', xls: '📗', csv: '📗', txt: '📄', pptx: '📊', ppt: '📊' }[dext] || (item.type === 'file' ? '📎' : '📄');
+          const dglyph = { pdf: '📕', docx: '📘', doc: '📘', xlsx: '📗', xls: '📗', csv: '📗', txt: '📄', pptx: '📊', ppt: '📊', html: '🌐', htm: '🌐' }[dext] || (item.type === 'file' ? '📎' : '📄');
           inner.classList.add('audio-tile');
           inner.innerHTML = '<span class="audio-glyph"></span><span class="audio-ext"></span>';
           inner.querySelector('.audio-glyph').textContent = dglyph;

@@ -2033,6 +2033,8 @@ public static class StorageBridge {
                 addShape(el, xf, ctx, out);
             } else if ("p:pic".equals(t)) {
                 addPicture(el, xf, ctx, out);
+            } else if ("p:graphicFrame".equals(t)) {
+                addTable(el, xf, ctx, out);
             } else if ("p:grpSp".equals(t)) {
                 Element grpPr = childTag(el, "p:grpSpPr");
                 Element gx = grpPr == null ? null : firstTag(grpPr, "a:xfrm");
@@ -2105,6 +2107,10 @@ public static class StorageBridge {
         if (body != null) {
             Element bp = childTag(body, "a:bodyPr");
             o.put("anchor", bp == null ? "" : bp.getAttribute("anchor"));
+            // PowerPoint's own shrink-to-fit: scale the text and the line spacing the same way
+            Element na = bp == null ? null : childTag(bp, "a:normAutofit");
+            o.put("fs", na == null || !na.hasAttribute("fontScale") ? 1.0 : Double.parseDouble(na.getAttribute("fontScale")) / 100000.0);
+            o.put("ls", na == null || !na.hasAttribute("lnSpcReduction") ? 1.0 : 1.0 - Double.parseDouble(na.getAttribute("lnSpcReduction")) / 100000.0);
             o.put("ins", bp != null && bp.hasAttribute("lIns") ? Double.parseDouble(bp.getAttribute("lIns")) / 12700.0 : 7.2);
             Element ph = firstTag(sp, "p:ph");
             String phType = ph == null ? "" : ph.getAttribute("type");
@@ -2156,7 +2162,10 @@ public static class StorageBridge {
                     .put("bold", bold).put("italic", italic).put("color", color).put("font", font));
             size = sz;
         }
-        return new JSONObject().put("align", align).put("size", size).put("runs", runs);
+        Element pct = childTag(childTag(pPr, "a:lnSpc"), "a:spcPct");
+        double lh = pct == null ? 0 : Double.parseDouble(pct.getAttribute("val")) / 100000.0;
+        return new JSONObject().put("align", align).put("size", size).put("runs", runs)
+                .put("lh", lh).put("before", spacePts(pPr, "a:spcBef")).put("after", spacePts(pPr, "a:spcAft"));
     }
 
     private static void addPicture(Element pic, Xf xf, PptCtx ctx, JSONArray out) throws Exception {
@@ -2178,6 +2187,65 @@ public static class StorageBridge {
                 .put("cl", frac(src, "l")).put("ct", frac(src, "t")).put("cr", frac(src, "r")).put("cb", frac(src, "b"));
         if (b[4] != 0) o.put("rot", b[4]);
         out.put(o);
+    }
+
+    /** Space before or after a paragraph, in points (spcPts is in hundredths of a point). */
+    private static double spacePts(Element pPr, String tag) {
+        Element pts = childTag(childTag(pPr, tag), "a:spcPts");
+        return pts == null ? 0 : Double.parseDouble(pts.getAttribute("val")) / 100.0;
+    }
+
+    /** A table in a slide: each cell is drawn as a box with its fill, border and text. */
+    private static void addTable(Element gf, Xf xf, PptCtx ctx, JSONArray out) throws Exception {
+        Element xfrm = childTag(gf, "p:xfrm");
+        Element tbl = firstTag(gf, "a:tbl");
+        if (xfrm == null || tbl == null) return;
+        Element off = firstTag(xfrm, "a:off");
+        Element ext = firstTag(xfrm, "a:ext");
+        if (off == null || ext == null) return;
+        double x0 = xf.ox + xf.kx * Double.parseDouble(off.getAttribute("x"));
+        double y0 = xf.oy + xf.ky * Double.parseDouble(off.getAttribute("y"));
+        List<Double> colW = new ArrayList<>();
+        Element grid = firstTag(tbl, "a:tblGrid");
+        if (grid != null) {
+            for (Element gc : childElements(grid)) colW.add(xf.kx * Double.parseDouble(gc.getAttribute("w")));
+        }
+        double y = y0;
+        for (Element tr : childElements(tbl)) {
+            if (!"a:tr".equals(tr.getTagName())) continue;
+            double rowH = xf.ky * Double.parseDouble(tr.getAttribute("h"));
+            double x = x0;
+            int col = 0;
+            for (Element tc : childElements(tr)) {
+                if (!"a:tc".equals(tc.getTagName())) continue;
+                double cw = col < colW.size() ? colW.get(col) : 0;
+                col++;
+                if ("1".equals(tc.getAttribute("hMerge"))) {
+                    x += cw;
+                    continue;
+                }
+                Element tcPr = childTag(tc, "a:tcPr");
+                String fill = tcPr == null ? null : resolveColor(colorChild(childTag(tcPr, "a:solidFill")), ctx);
+                JSONObject o = new JSONObject().put("x", x / 12700.0).put("y", y / 12700.0)
+                        .put("w", cw / 12700.0).put("h", rowH / 12700.0)
+                        .put("geom", "rect").put("line", "#bfbfbf").put("lw", 0.5).put("ins", 3.6).put("clip", true)
+                        .put("fs", 1.0).put("ls", 1.0);
+                if (fill != null) o.put("fill", fill);
+                if (tcPr != null && "ctr".equals(tcPr.getAttribute("anchor"))) o.put("anchor", "ctr");
+                JSONArray paras = new JSONArray();
+                Element body = childTag(tc, "a:txBody");
+                if (body != null) {
+                    String defText = schemeHex("tx1", ctx);
+                    for (Element p : childElements(body)) {
+                        if ("a:p".equals(p.getTagName())) paras.put(paragraph(p, ctx, 18, defText));
+                    }
+                }
+                if (paras.length() > 0) o.put("paras", paras);
+                out.put(o);
+                x += cw;
+            }
+            y += rowH;
+        }
     }
 
     private static double frac(Element e, String attr) {
@@ -2890,7 +2958,7 @@ public static class StorageBridge {
         return out;
     }
 
-    private static final String[] DOC_EXTS = {".pdf", ".docx", ".xlsx", ".csv", ".txt", ".doc", ".xls", ".pptx", ".ppt"};
+    private static final String[] DOC_EXTS = {".pdf", ".docx", ".xlsx", ".csv", ".txt", ".doc", ".xls", ".pptx", ".ppt", ".html", ".htm"};
 
     /** Documents: PDF, Word, Excel, CSV and text. Found by walking the folders, so folders with only documents show too. */
     /** Documents found by the last full scan; folder opens reuse it instead of walking the storage again. */
