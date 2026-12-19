@@ -58,6 +58,11 @@
     }
 
     body.no-backdrop .bg-blur-layer { opacity: 0 !important; }
+    /* Neighbour photos: blurred, shaped, no square frame */
+    .spatial-tile.nb, .carousel-card.nb { border: none !important; box-shadow: 0 10px 26px rgba(0,0,0,.55) !important; background: transparent !important; }
+    /* Header and bottom bar hide after a few seconds without touch */
+    #bottomControls { transition: opacity 0.3s ease; }
+    body.chrome-hidden #topBar, body.chrome-hidden #bottomControls { opacity: 0 !important; pointer-events: none; }
     .bg-blur-layer {
       position: absolute;
       top: -80px;
@@ -4253,6 +4258,26 @@
       media.style.transform = 'scale(1.12)';
     }
 
+    // Centre photo fills the screen; neighbour photos are a smaller shape along its bottom edge
+    function stageGeom() {
+      const vw = window.innerWidth, vh = window.innerHeight;
+      const nw = Math.round(Math.min(vw * 0.42, 300));
+      return { fw: Math.round(vw - 16), fh: Math.round(vh - 16), nw, nh: nw };
+    }
+
+    // Header and bottom bar fade out after 3 seconds without touch, unless a menu is open
+    let chromeTimer = null;
+    function wakeChrome() {
+      document.body.classList.remove('chrome-hidden');
+      clearTimeout(chromeTimer);
+      chromeTimer = setTimeout(() => {
+        if (document.querySelector('.open')) { wakeChrome(); return; }
+        document.body.classList.add('chrome-hidden');
+      }, 3000);
+    }
+    ['pointerdown', 'pointermove', 'touchstart', 'keydown'].forEach(ev => window.addEventListener(ev, wakeChrome, { passive: true }));
+    wakeChrome();
+
     function renderStage() {
       const list = stageList();
       const mode = $('csViewMode').dataset.value;
@@ -4260,7 +4285,7 @@
       const view3D = $('view3D');
       const spatial3D = $('spatial3DStage');
 
-      $('spatialOptions').style.display = mode === '3d-spatial' ? 'block' : 'none';
+      $('spatialOptions').style.display = (mode === '3d-spatial' || mode === '3d-view') ? 'block' : 'none';
       // Spatial mode has no full-screen blur behind it; the neighbour photos carry the blur instead
       document.body.classList.toggle('no-backdrop', mode === '3d-spatial');
 
@@ -4297,25 +4322,29 @@
         view3D.classList.add('active');
         view3D.innerHTML = '';
 
+        const g = stageGeom();
+        const shapeClass = $('csSpatialShape').dataset.value;
         trio.forEach(({ idx, slot }) => {
           const item = list[idx];
           const isFront = slot === 0;
           const card = document.createElement('div');
-          card.className = 'carousel-card' + (state.fitScreen ? ' fit-screen' : '');
-
-          const tx = slot * 195;
-          const tz = isFront ? 40 : -180;
-          const ry = slot * -26;
-          const sc = isFront ? 1 : 0.84;
-
-          card.style.transform = `translate3d(${tx}px, 0, ${tz}px) rotateY(${ry}deg) scale(${sc})`;
-          card.style.opacity = isFront ? '1' : '0.68';
-          card.style.zIndex = isFront ? '20' : '10';
+          card.className = 'carousel-card' + (isFront ? '' : ' nb ' + shapeClass);
+          card.style.width = (isFront ? g.fw : g.nw) + 'px';
+          card.style.height = (isFront ? g.fh : g.nh) + 'px';
+          card.style.background = isFront ? '#000' : 'transparent';
+          const tx = isFront ? 0 : slot * g.nw * 0.8;
+          const ty = isFront ? 0 : g.fh / 2 - g.nh * 0.3;
+          const tz = isFront ? 40 : 60;
+          const ry = isFront ? 0 : slot * -22;
+          card.style.transform = `translate3d(${tx}px, ${ty}px, ${tz}px) rotateY(${ry}deg)`;
+          card.style.opacity = '1';
+          card.style.zIndex = isFront ? '15' : '25';
 
           const media = document.createElement('img');
           media.src = isFront ? item.url : (item.thumb || item.url);
-          if (!isFront) neighbourBlur(media);
           if (state.autoEnhance) media.classList.add('auto-enhance');
+          if (isFront) media.style.objectFit = 'contain';
+          else neighbourBlur(media);
 
           card.onclick = () => {
             if (!isFront) {
@@ -4337,48 +4366,29 @@
         const pattern = $('csSpatialPattern').dataset.value;
         const shapeClass = $('csSpatialShape').dataset.value;
 
-        const vw = window.innerWidth;
-        const baseW = Math.round(Math.min(vw * 0.56, 460));
-        const baseH = shapeClass === 'shape-card' ? Math.round(baseW * 0.72) : baseW;
-
+        const g = stageGeom();
         trio.forEach(({ idx, slot }) => {
           const item = list[idx];
           const isFront = slot === 0;
           const tile = document.createElement('div');
-          tile.className = `spatial-tile ${shapeClass}` + (isFront ? ' is-front' : '');
+          tile.className = isFront ? 'spatial-tile is-front' : `spatial-tile nb ${shapeClass}`;
+          tile.style.width = (isFront ? g.fw : g.nw) + 'px';
+          tile.style.height = (isFront ? g.fh : g.nh) + 'px';
+          tile.style.background = isFront ? '#000' : 'transparent';
 
-          const w = isFront ? baseW : Math.round(baseW * 0.72);
-          const h = isFront ? baseH : Math.round(baseH * 0.72);
-          tile.style.width = w + 'px';
-          tile.style.height = h + 'px';
-
-          let tx = 0, ty = 0, tz = 0, ry = 0;
-
-          if (pattern === 'circle-ring') {
-            tx = slot * Math.min(vw * 0.32, 220);
-            tz = isFront ? 50 : -170;
-            ty = isFront ? 0 : -24;
-            ry = slot * -28;
-          } else if (pattern === 'triangle-pyramid') {
-            tx = slot * Math.min(vw * 0.30, 200);
-            tz = isFront ? 60 : -160;
-            ty = isFront ? 18 : -46;
-            ry = slot * -20;
-          } else {
-            tx = slot * Math.min(vw * 0.33, 230);
-            tz = isFront ? 50 : -175;
-            ty = isFront ? 0 : 12;
-            ry = slot * -22;
-          }
-
-          tile.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, ${tz.toFixed(1)}px) rotateY(${ry.toFixed(1)}deg)`;
-          tile.style.opacity = isFront ? '1' : '0.72';
-          tile.style.zIndex = isFront ? '20' : '10';
+          const tx = isFront ? 0 : slot * g.nw * 0.8;
+          const ty = isFront ? 0 : g.fh / 2 - g.nh * 0.3;
+          const tz = isFront ? 50 : 60;
+          const ry = isFront ? 0 : slot * (pattern === 'triangle-pyramid' ? -20 : -26);
+          tile.style.transform = `translate3d(${tx}px, ${ty}px, ${tz}px) rotateY(${ry}deg)`;
+          tile.style.opacity = '1';
+          tile.style.zIndex = isFront ? '15' : '25';
 
           const media = document.createElement('img');
           media.src = isFront ? item.url : (item.thumb || item.url);
-          if (!isFront) neighbourBlur(media);
           if (state.autoEnhance) media.classList.add('auto-enhance');
+          if (isFront) media.style.objectFit = 'contain';
+          else neighbourBlur(media);
 
           tile.onclick = () => {
             if (!isFront) {
