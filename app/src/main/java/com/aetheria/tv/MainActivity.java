@@ -2044,7 +2044,7 @@ public static class StorageBridge {
             if (!p.startsWith(prefix)) continue;
             String[] parts = p.substring(prefix.length()).split("/");
             if (parts.length == 1) {
-                direct.add(it);
+                if (!it.isDoc) direct.add(it);   // this folder's documents are scanned below
                 continue;
             }
             long[] t = totals.get(parts[0]);
@@ -2070,6 +2070,7 @@ public static class StorageBridge {
             f.put("sizeFormatted", formatSize(t[1]));
             folders.put(f);
         }
+        direct.addAll(docsFor(dir));
         JSONArray files = new JSONArray();
         for (Item it : direct) files.put(toJson(it));
         return new JSONObject().put("path", dir).put("folders", folders).put("files", files);
@@ -2403,18 +2404,26 @@ public static class StorageBridge {
     /** Documents found by the last full scan; folder opens reuse it instead of walking the storage again. */
     private volatile List<Item> docCache;
 
+    /** Documents directly inside one folder (path). Scanned only when that folder is opened or browsed. */
     private List<Item> docsFor(String bucketId) {
-        List<Item> all = docCache;
-        if (all == null) {
-            all = scanDocsOnDisk(null);
-            // Without all-files access the walk sees only part of the phone: do not keep that result
-            if (hasAllFilesAccess()) docCache = all;
-        }
         List<Item> out = new ArrayList<>();
-        for (Item it : all) {
-            // Folder lists pass the folder's path; documents also carry a hash key, so match either
-            String parent = it.path == null ? null : new File(it.path).getParent();
-            if (bucketId == null || bucketId.equals(it.bucketId) || bucketId.equals(parent)) out.add(it);
+        if (bucketId == null || !bucketId.startsWith("/")) return out;
+        File[] kids = new File(bucketId).listFiles();
+        if (kids == null) return out;
+        String key = String.valueOf(bucketId.toLowerCase(Locale.ROOT).hashCode());
+        for (File f : kids) {
+            if (!f.isFile() || !isDocName(f.getName())) continue;
+            Item it = new Item();
+            it.id = String.valueOf(f.getAbsolutePath().hashCode());
+            it.name = f.getName();
+            it.path = f.getAbsolutePath();
+            it.size = f.length();
+            it.bucketId = key;
+            it.bucketName = dirName(bucketId);
+            it.dateAdded = f.lastModified() / 1000L;
+            it.isDoc = true;
+            it.uri = Uri.fromFile(f).toString();
+            out.add(it);
         }
         return out;
     }
