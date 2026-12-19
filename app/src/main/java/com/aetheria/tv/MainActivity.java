@@ -1813,142 +1813,415 @@ public static class StorageBridge {
         });
     }
 
-    // ---------- PowerPoint (.pptx) shown as a PDF, view only ----------
+    // ---------- PowerPoint (.pptx): slides drawn as they are in the file (theme colours, pictures, text), view only ----------
 
     @JavascriptInterface
-    public String pptxToPdf(final String path, final String uri) {
+    public String pptxModel(final String path, final String uri) {
         try {
             byte[] data = readDocBytes(path, uri);
             if (data.length < 2 || data[0] != 'P' || data[1] != 'K') {
                 throw new IOException("Old .ppt files are not supported. Save the file as .pptx");
             }
-            File dir = new File(activity.getCacheDir(), "pptx-view");
-            dir.mkdirs();
-            String name = path != null && !path.isEmpty() ? new File(path).getName() : "slides.pptx";
-            File out = new File(dir, name + ".pdf");
-            pptxToPdfFile(data, out);
-            return new JSONObject().put("ok", true).put("path", out.getAbsolutePath()).toString();
+            return pptxToModel(data).toString();
         } catch (Exception e) {
-            String msg = e.getMessage() == null ? "could not be converted" : e.getMessage();
+            String msg = e.getMessage() == null ? "could not be read" : e.getMessage();
             return "{\"ok\":false,\"error\":" + JSONObject.quote(msg) + "}";
         }
     }
 
-    private static void pptxToPdfFile(byte[] pptx, File out) throws Exception {
+    /** Theme, colour mapping and master background of the presentation, shared by its slides. */
+    private static final class PptCtx {
+        final Map<String, byte[]> parts;
+        final Map<String, String> scheme = new HashMap<>();
+        final Map<String, String> clrMap = new HashMap<>();
+        String majorFont = "";
+        String minorFont = "";
+        String masterBg = null;
+        String slidePath = "";
+        Map<String, String> rels = new HashMap<>();
+
+        PptCtx(Map<String, byte[]> parts) {
+            this.parts = parts;
+        }
+    }
+
+    /** Maps a child coordinate to the slide's coordinate (EMU): x' = ox + kx * x. */
+    private static final class Xf {
+        final double ox, oy, kx, ky;
+
+        Xf(double ox, double oy, double kx, double ky) {
+            this.ox = ox;
+            this.oy = oy;
+            this.kx = kx;
+            this.ky = ky;
+        }
+    }
+
+    private static final Xf IDENTITY = new Xf(0, 0, 1, 1);
+
+    private static Xf compose(Xf parent, Xf local) {
+        return new Xf(parent.ox + parent.kx * local.ox, parent.oy + parent.ky * local.oy,
+                parent.kx * local.kx, parent.ky * local.ky);
+    }
+
+    private static JSONObject pptxToModel(byte[] pptx) throws Exception {
         Map<String, byte[]> parts = readZip(pptx);
         byte[] pres = parts.get("ppt/presentation.xml");
         if (pres == null) throw new IOException("This is not a PowerPoint (.pptx) file");
         Element sz = firstTag(parseXml(pres).getDocumentElement(), "p:sldSz");
-        float pageW = sz == null ? 960f : Long.parseLong(sz.getAttribute("cx")) / 12700f;
-        float pageH = sz == null ? 540f : Long.parseLong(sz.getAttribute("cy")) / 12700f;
-        List<String> slides = new ArrayList<>();
+        double w = sz == null ? 960 : Double.parseDouble(sz.getAttribute("cx")) / 12700.0;
+        double h = sz == null ? 540 : Double.parseDouble(sz.getAttribute("cy")) / 12700.0;
+
+        PptCtx ctx = new PptCtx(parts);
+        loadTheme(ctx);
+        loadMaster(ctx);
+        List<String> slideParts = new ArrayList<>();
         for (String k : parts.keySet()) {
-            if (k.matches("ppt/slides/slide\\d+\\.xml")) slides.add(k);
+            if (k.matches("ppt/slides/slide\\d+\\.xml")) slideParts.add(k);
         }
-        if (slides.isEmpty()) throw new IOException("No slides found in this file");
-        Collections.sort(slides, (a, b) -> Integer.compare(slideNumber(a), slideNumber(b)));
-        PdfDocument doc = new PdfDocument();
-        try {
-            int n = 0;
-            for (String slide : slides) {
-                n++;
-                PdfDocument.Page page = doc.startPage(new PdfDocument.PageInfo.Builder(Math.round(pageW), Math.round(pageH), n).create());
-                drawSlide(page.getCanvas(), parts, slide);
-                doc.finishPage(page);
+        if (slideParts.isEmpty()) throw new IOException("No slides found in this file");
+        Collections.sort(slideParts, (x, y) -> Integer.compare(slideNumber(x), slideNumber(y)));
+
+        JSONArray slides = new JSONArray();
+        for (String part : slideParts) {
+            ctx.slidePath = part;
+            ctx.rels = slideRelTargets(parts, part);
+            Element root = parseXml(parts.get(part)).getDocumentElement();
+            String bg = background(root, ctx);
+            if (bg == null) bg = ctx.masterBg;
+            JSONArray shapes = new JSONArray();
+            Element tree = firstTag(root, "p:spTree");
+            if (tree != null) collectShapes(tree, IDENTITY, ctx, shapes);
+            slides.put(new JSONObject().put("bg", bg == null ? "#ffffff" : bg).put("shapes", shapes));
+        }
+        return new JSONObject().put("ok", true).put("w", w).put("h", h).put("slides", slides);
+    }
+
+    private static void loadTheme(PptCtx ctx) throws Exception {
+        byte[] x = ctx.parts.get("ppt/theme/theme1.xml");
+        if (x == null) return;
+        Element root = parseXml(x).getDocumentElement();
+        Element cs = firstTag(root, "a:clrScheme");
+        if (cs != null) {
+            for (Element c : childElements(cs)) {
+                String name = c.getTagName().replace("a:", "");
+                Element v = firstTag(c, "a:srgbClr");
+                Element sys = firstTag(c, "a:sysClr");
+                if (v != null) ctx.scheme.put(name, "#" + v.getAttribute("val"));
+                else if (sys != null) ctx.scheme.put(name, "#" + sys.getAttribute("lastClr"));
             }
-            try (FileOutputStream fos = new FileOutputStream(out)) {
-                doc.writeTo(fos);
-            }
-        } finally {
-            doc.close();
+        }
+        Element fs = firstTag(root, "a:fontScheme");
+        if (fs != null) {
+            ctx.majorFont = latinOf(firstTag(fs, "a:majorFont"));
+            ctx.minorFont = latinOf(firstTag(fs, "a:minorFont"));
         }
     }
 
-    private static int slideNumber(String part) {
-        return Integer.parseInt(part.replaceAll("\\D", ""));
+    private static void loadMaster(PptCtx ctx) throws Exception {
+        ctx.clrMap.put("bg1", "lt1");
+        ctx.clrMap.put("tx1", "dk1");
+        ctx.clrMap.put("bg2", "lt2");
+        ctx.clrMap.put("tx2", "dk2");
+        byte[] x = ctx.parts.get("ppt/slideMasters/slideMaster1.xml");
+        if (x == null) return;
+        Element root = parseXml(x).getDocumentElement();
+        Element cm = firstTag(root, "p:clrMap");
+        if (cm != null) {
+            for (String k : new String[]{"bg1", "tx1", "bg2", "tx2"}) {
+                if (cm.hasAttribute(k)) ctx.clrMap.put(k, cm.getAttribute(k));
+            }
+        }
+        ctx.masterBg = background(root, ctx);
     }
 
-    /** Draws one slide: its background, pictures, then the text boxes (placed where the slide puts them). */
-    private static void drawSlide(Canvas c, Map<String, byte[]> parts, String slidePath) throws Exception {
-        Element root = parseXml(parts.get(slidePath)).getDocumentElement();
-        boolean dark = false;
-        c.drawColor(Color.WHITE);
+    private static String latinOf(Element font) {
+        Element latin = font == null ? null : firstTag(font, "a:latin");
+        return latin == null ? "" : latin.getAttribute("typeface");
+    }
+
+    private static String fontName(String typeface, PptCtx ctx) {
+        if ("+mn-lt".equals(typeface)) return ctx.minorFont;
+        if ("+mj-lt".equals(typeface)) return ctx.majorFont;
+        return typeface;
+    }
+
+    private static String background(Element root, PptCtx ctx) {
         Element bg = firstTag(root, "p:bg");
-        if (bg != null) {
-            Element clr = firstTag(bg, "a:srgbClr");
-            if (clr != null) {
-                int col = colorOf(clr.getAttribute("val"), Color.WHITE);
-                c.drawColor(col);
-                dark = brightness(col) < 0.5f;
-            }
+        if (bg == null) return null;
+        Element clr = firstTag(bg, "a:srgbClr");
+        if (clr == null) clr = firstTag(bg, "a:schemeClr");
+        return resolveColor(clr, ctx);
+    }
+
+    private static String schemeHex(String name, PptCtx ctx) {
+        String hex = ctx.scheme.get(ctx.clrMap.getOrDefault(name, name));
+        return hex == null ? "#000000" : hex;
+    }
+
+    /** A colour element (srgbClr or schemeClr) as #rrggbb, with PowerPoint's lumMod / lumOff applied. */
+    private static String resolveColor(Element clr, PptCtx ctx) {
+        if (clr == null) return null;
+        String hex;
+        if ("a:srgbClr".equals(clr.getTagName())) {
+            hex = "#" + clr.getAttribute("val");
+        } else {
+            String name = clr.getAttribute("val");
+            hex = ctx.scheme.get(ctx.clrMap.getOrDefault(name, name));
+            if (hex == null) return null;
         }
-        Map<String, String> rels = slideRelTargets(parts, slidePath);
-        for (Element pic : allTags(root, "p:pic")) {
-            float[] b = shapeBox(pic);
-            Element blip = firstTag(pic, "a:blip");
-            if (b == null || blip == null) continue;
-            String target = rels.get(blip.getAttribute("r:embed"));
-            if (target == null) continue;
-            byte[] img = parts.get(resolvePartPath(slidePath, target));
-            if (img == null) continue;
-            Bitmap bmp = BitmapFactory.decodeByteArray(img, 0, img.length);
-            if (bmp == null) continue;
-            c.drawBitmap(bmp, null, new RectF(b[0], b[1], b[0] + b[2], b[1] + b[3]), null);
-            bmp.recycle();
+        float[] hsl = null;
+        for (Element m : childElements(clr)) {
+            boolean mod = "a:lumMod".equals(m.getTagName());
+            boolean off = "a:lumOff".equals(m.getTagName());
+            if (!mod && !off) continue;
+            if (hsl == null) hsl = rgbToHsl(hex);
+            float v = Float.parseFloat(m.getAttribute("val")) / 100000f;
+            hsl[2] = mod ? hsl[2] * v : hsl[2] + v;
         }
-        for (Element sp : allTags(root, "p:sp")) {
-            float[] b = shapeBox(sp);
-            Element body = firstTag(sp, "p:txBody");
-            if (b == null || body == null) continue;
-            StringBuilder text = new StringBuilder();
-            float size = 18f;
-            boolean bold = false;
-            for (Element p : allTags(body, "a:p")) {
-                for (Element r : allTags(p, "a:r")) {
-                    Element t = firstTag(r, "a:t");
-                    if (t == null) continue;
-                    Element rPr = firstTag(r, "a:rPr");
-                    if (rPr != null) {
-                        if (rPr.hasAttribute("sz")) size = Integer.parseInt(rPr.getAttribute("sz")) / 100f;
-                        if ("1".equals(rPr.getAttribute("b"))) bold = true;
+        if (hsl == null) return hex;
+        return hslToHex(hsl[0], hsl[1], Math.max(0f, Math.min(1f, hsl[2])));
+    }
+
+    private static float[] rgbToHsl(String hex) {
+        float r = Integer.parseInt(hex.substring(1, 3), 16) / 255f;
+        float g = Integer.parseInt(hex.substring(3, 5), 16) / 255f;
+        float b = Integer.parseInt(hex.substring(5, 7), 16) / 255f;
+        float max = Math.max(r, Math.max(g, b));
+        float min = Math.min(r, Math.min(g, b));
+        float l = (max + min) / 2f;
+        float s = 0f;
+        float hue = 0f;
+        float d = max - min;
+        if (d > 0f) {
+            s = l > 0.5f ? d / (2f - max - min) : d / (max + min);
+            if (max == r) hue = (g - b) / d + (g < b ? 6f : 0f);
+            else if (max == g) hue = (b - r) / d + 2f;
+            else hue = (r - g) / d + 4f;
+            hue /= 6f;
+        }
+        return new float[]{hue, s, l};
+    }
+
+    private static String hslToHex(float h, float s, float l) {
+        float r = l;
+        float g = l;
+        float b = l;
+        if (s > 0f) {
+            float q = l < 0.5f ? l * (1f + s) : l + s - l * s;
+            float p = 2f * l - q;
+            r = hueToRgb(p, q, h + 1f / 3f);
+            g = hueToRgb(p, q, h);
+            b = hueToRgb(p, q, h - 1f / 3f);
+        }
+        return String.format(Locale.ROOT, "#%02x%02x%02x", Math.round(r * 255f), Math.round(g * 255f), Math.round(b * 255f));
+    }
+
+    private static float hueToRgb(float p, float q, float t) {
+        if (t < 0f) t += 1f;
+        if (t > 1f) t -= 1f;
+        if (t < 1f / 6f) return p + (q - p) * 6f * t;
+        if (t < 1f / 2f) return q;
+        if (t < 2f / 3f) return p + (q - p) * (2f / 3f - t) * 6f;
+        return p;
+    }
+
+    private static void collectShapes(Element parent, Xf xf, PptCtx ctx, JSONArray out) throws Exception {
+        for (Element el : childElements(parent)) {
+            String t = el.getTagName();
+            if ("p:sp".equals(t)) {
+                addShape(el, xf, ctx, out);
+            } else if ("p:pic".equals(t)) {
+                addPicture(el, xf, ctx, out);
+            } else if ("p:grpSp".equals(t)) {
+                Element grpPr = childTag(el, "p:grpSpPr");
+                Element gx = grpPr == null ? null : firstTag(grpPr, "a:xfrm");
+                Xf local = IDENTITY;
+                if (gx != null) {
+                    Element off = firstTag(gx, "a:off");
+                    Element ext = firstTag(gx, "a:ext");
+                    Element chOff = firstTag(gx, "a:chOff");
+                    Element chExt = firstTag(gx, "a:chExt");
+                    if (off != null && ext != null && chOff != null && chExt != null) {
+                        double cw = Double.parseDouble(chExt.getAttribute("cx"));
+                        double chh = Double.parseDouble(chExt.getAttribute("cy"));
+                        double kx = cw > 0 ? Double.parseDouble(ext.getAttribute("cx")) / cw : 1;
+                        double ky = chh > 0 ? Double.parseDouble(ext.getAttribute("cy")) / chh : 1;
+                        local = new Xf(Double.parseDouble(off.getAttribute("x")) - Double.parseDouble(chOff.getAttribute("x")) * kx,
+                                Double.parseDouble(off.getAttribute("y")) - Double.parseDouble(chOff.getAttribute("y")) * ky, kx, ky);
                     }
-                    text.append(t.getTextContent());
                 }
-                text.append('\n');
+                collectShapes(el, compose(xf, local), ctx, out);
             }
-            String s = text.toString().trim();
-            if (s.isEmpty()) continue;
-            TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-            tp.setTextSize(size);
-            tp.setColor(dark ? Color.WHITE : Color.BLACK);
-            tp.setFakeBoldText(bold);
-            StaticLayout layout = StaticLayout.Builder.obtain(s, 0, s.length(), tp, Math.max(1, Math.round(b[2]))).build();
-            c.save();
-            c.translate(b[0], b[1]);
-            layout.draw(c);
-            c.restore();
         }
     }
 
-    /** x, y, width, height in points, or null when the shape has no position of its own. */
-    private static float[] shapeBox(Element el) {
+    /** x, y, width, height in points and rotation in degrees, or null when the shape has no position of its own. */
+    private static double[] boxOf(Element el, Xf xf) {
         Element xfrm = firstTag(el, "a:xfrm");
-        if (xfrm == null) return null;
-        Element off = firstTag(xfrm, "a:off");
-        Element ext = firstTag(xfrm, "a:ext");
+        Element off = xfrm == null ? null : firstTag(xfrm, "a:off");
+        Element ext = xfrm == null ? null : firstTag(xfrm, "a:ext");
         if (off == null || ext == null) return null;
-        return new float[]{
-                Long.parseLong(off.getAttribute("x")) / 12700f,
-                Long.parseLong(off.getAttribute("y")) / 12700f,
-                Long.parseLong(ext.getAttribute("cx")) / 12700f,
-                Long.parseLong(ext.getAttribute("cy")) / 12700f};
+        double x = xf.ox + xf.kx * Double.parseDouble(off.getAttribute("x"));
+        double y = xf.oy + xf.ky * Double.parseDouble(off.getAttribute("y"));
+        double w = xf.kx * Double.parseDouble(ext.getAttribute("cx"));
+        double h = xf.ky * Double.parseDouble(ext.getAttribute("cy"));
+        double rot = xfrm.hasAttribute("rot") ? Double.parseDouble(xfrm.getAttribute("rot")) / 60000.0 : 0;
+        return new double[]{x / 12700.0, y / 12700.0, w / 12700.0, h / 12700.0, rot};
+    }
+
+    private static void addShape(Element sp, Xf xf, PptCtx ctx, JSONArray out) throws Exception {
+        double[] b = boxOf(sp, xf);
+        if (b == null) return;
+        JSONObject o = new JSONObject().put("x", b[0]).put("y", b[1]).put("w", b[2]).put("h", b[3]);
+        if (b[4] != 0) o.put("rot", b[4]);
+        String geom = "rect";
+        String fill = null;
+        String line = null;
+        double lw = 0.75;
+        Element spPr = childTag(sp, "p:spPr");
+        if (spPr != null) {
+            Element pg = firstTag(spPr, "a:prstGeom");
+            if (pg != null) geom = pg.getAttribute("prst");
+            Element sf = childTag(spPr, "a:solidFill");
+            if (sf != null) {
+                fill = resolveColor(colorChild(sf), ctx);
+            } else {
+                Element gf = childTag(spPr, "a:gradFill");
+                Element gs = gf == null ? null : firstTag(gf, "a:gs");
+                if (gs != null) fill = resolveColor(colorChild(gs), ctx);
+            }
+            Element ln = childTag(spPr, "a:ln");
+            if (ln != null && childTag(ln, "a:noFill") == null) {
+                line = resolveColor(colorChild(childTag(ln, "a:solidFill")), ctx);
+                if (ln.hasAttribute("w")) lw = Double.parseDouble(ln.getAttribute("w")) / 12700.0;
+            }
+        }
+        o.put("geom", geom);
+        if (fill != null) o.put("fill", fill);
+        if (line != null) o.put("line", line).put("lw", lw);
+        JSONArray paras = new JSONArray();
+        Element body = childTag(sp, "p:txBody");
+        if (body != null) {
+            Element bp = childTag(body, "a:bodyPr");
+            o.put("anchor", bp == null ? "" : bp.getAttribute("anchor"));
+            o.put("ins", bp != null && bp.hasAttribute("lIns") ? Double.parseDouble(bp.getAttribute("lIns")) / 12700.0 : 7.2);
+            Element ph = firstTag(sp, "p:ph");
+            String phType = ph == null ? "" : ph.getAttribute("type");
+            double defSize = "title".equals(phType) || "ctrTitle".equals(phType) ? 40 : 20;
+            String defText = schemeHex("tx1", ctx);
+            for (Element p : childElements(body)) {
+                if ("a:p".equals(p.getTagName())) paras.put(paragraph(p, ctx, defSize, defText));
+            }
+        }
+        if (paras.length() > 0) o.put("paras", paras);
+        if (fill == null && line == null && paras.length() == 0) return;
+        out.put(o);
+    }
+
+    private static JSONObject paragraph(Element p, PptCtx ctx, double defSize, String defText) throws Exception {
+        Element pPr = childTag(p, "a:pPr");
+        String algn = pPr == null ? "" : pPr.getAttribute("algn");
+        String align = "ctr".equals(algn) ? "center" : "r".equals(algn) ? "right" : "just".equals(algn) ? "justify" : "left";
+        JSONArray runs = new JSONArray();
+        Element bu = childTag(pPr, "a:buChar");
+        if (bu != null && !bu.getAttribute("char").isEmpty()) {
+            runs.put(new JSONObject().put("text", bu.getAttribute("char") + " ").put("size", defSize).put("color", defText));
+        }
+        double size = defSize;
+        for (Element c : childElements(p)) {
+            String t = c.getTagName();
+            if ("a:br".equals(t)) {
+                runs.put(new JSONObject().put("br", true));
+                continue;
+            }
+            if (!"a:r".equals(t) && !"a:fld".equals(t)) continue;
+            Element rPr = childTag(c, "a:rPr");
+            Element tx = childTag(c, "a:t");
+            double sz = defSize;
+            boolean bold = false;
+            boolean italic = false;
+            String color = defText;
+            String font = "";
+            if (rPr != null) {
+                if (rPr.hasAttribute("sz")) sz = Double.parseDouble(rPr.getAttribute("sz")) / 100.0;
+                bold = "1".equals(rPr.getAttribute("b"));
+                italic = "1".equals(rPr.getAttribute("i"));
+                String cc = resolveColor(colorChild(childTag(rPr, "a:solidFill")), ctx);
+                if (cc != null) color = cc;
+                font = fontName(latinOf(rPr), ctx);
+            }
+            if (font.isEmpty()) font = ctx.minorFont;
+            runs.put(new JSONObject().put("text", tx == null ? "" : tx.getTextContent()).put("size", sz)
+                    .put("bold", bold).put("italic", italic).put("color", color).put("font", font));
+            size = sz;
+        }
+        return new JSONObject().put("align", align).put("size", size).put("runs", runs);
+    }
+
+    private static void addPicture(Element pic, Xf xf, PptCtx ctx, JSONArray out) throws Exception {
+        double[] b = boxOf(pic, xf);
+        Element blip = firstTag(pic, "a:blip");
+        if (b == null || blip == null) return;
+        String target = ctx.rels.get(blip.getAttribute("r:embed"));
+        if (target == null) return;
+        String part = resolvePartPath(ctx.slidePath, target);
+        byte[] img = ctx.parts.get(part);
+        String lower = part.toLowerCase(Locale.ROOT);
+        String mime = lower.endsWith(".png") ? "image/png"
+                : (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) ? "image/jpeg"
+                : lower.endsWith(".gif") ? "image/gif" : null;
+        if (img == null || mime == null) return;
+        Element src = firstTag(pic, "a:srcRect");
+        JSONObject o = new JSONObject().put("x", b[0]).put("y", b[1]).put("w", b[2]).put("h", b[3]).put("geom", "rect")
+                .put("pic", "data:" + mime + ";base64," + android.util.Base64.encodeToString(img, android.util.Base64.NO_WRAP))
+                .put("cl", frac(src, "l")).put("ct", frac(src, "t")).put("cr", frac(src, "r")).put("cb", frac(src, "b"));
+        if (b[4] != 0) o.put("rot", b[4]);
+        out.put(o);
+    }
+
+    private static double frac(Element e, String attr) {
+        return e != null && e.hasAttribute(attr) ? Double.parseDouble(e.getAttribute(attr)) / 100000.0 : 0;
+    }
+
+    private static List<Element> childElements(Element el) {
+        List<Element> out = new ArrayList<>();
+        org.w3c.dom.NodeList nl = el.getChildNodes();
+        for (int i = 0; i < nl.getLength(); i++) {
+            org.w3c.dom.Node n = nl.item(i);
+            if (n instanceof Element) out.add((Element) n);
+        }
+        return out;
+    }
+
+    private static Element childTag(Element parent, String name) {
+        if (parent == null) return null;
+        for (Element c : childElements(parent)) {
+            if (name.equals(c.getTagName())) return c;
+        }
+        return null;
+    }
+
+    private static Element colorChild(Element fill) {
+        if (fill == null) return null;
+        for (Element c : childElements(fill)) {
+            if ("a:srgbClr".equals(c.getTagName()) || "a:schemeClr".equals(c.getTagName())) return c;
+        }
+        return null;
+    }
+
+    private static Element firstTag(Element el, String tag) {
+        NodeList l = el.getElementsByTagName(tag);
+        return l.getLength() > 0 ? (Element) l.item(0) : null;
     }
 
     private static Map<String, String> slideRelTargets(Map<String, byte[]> parts, String slidePath) throws Exception {
         Map<String, String> m = new HashMap<>();
         byte[] x = parts.get("ppt/slides/_rels/" + new File(slidePath).getName() + ".rels");
         if (x == null) return m;
-        for (Element r : allTags(parseXml(x).getDocumentElement(), "Relationship")) {
+        NodeList rs = parseXml(x).getElementsByTagName("Relationship");
+        for (int i = 0; i < rs.getLength(); i++) {
+            Element r = (Element) rs.item(i);
             m.put(r.getAttribute("Id"), r.getAttribute("Target"));
         }
         return m;
@@ -1960,28 +2233,8 @@ public static class StorageBridge {
         return "ppt/slides/" + target;
     }
 
-    private static int colorOf(String hex, int fallback) {
-        try {
-            return Color.parseColor("#" + hex);
-        } catch (Exception e) {
-            return fallback;
-        }
-    }
-
-    private static float brightness(int col) {
-        return (0.299f * Color.red(col) + 0.587f * Color.green(col) + 0.114f * Color.blue(col)) / 255f;
-    }
-
-    private static Element firstTag(Element el, String tag) {
-        NodeList l = el.getElementsByTagName(tag);
-        return l.getLength() > 0 ? (Element) l.item(0) : null;
-    }
-
-    private static List<Element> allTags(Element el, String tag) {
-        List<Element> out = new ArrayList<>();
-        NodeList l = el.getElementsByTagName(tag);
-        for (int i = 0; i < l.getLength(); i++) out.add((Element) l.item(i));
-        return out;
+    private static int slideNumber(String part) {
+        return Integer.parseInt(part.replaceAll("\\D", ""));
     }
 
     @JavascriptInterface

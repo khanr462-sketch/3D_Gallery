@@ -1416,6 +1416,11 @@
       border-radius:0 14px 14px 0; transition:opacity .15s; }
     .edge-hi.right { left:auto; right:0; border-radius:14px 0 0 14px; }
     .tray-folder-row.selected { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.25); box-shadow: 0 0 14px var(--accent-glow); }
+    .pp-deck { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 10px 8px 24px; background: #2b2b2b; }
+    .pp-slide { position: relative; overflow: hidden; flex-shrink: 0; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
+    .pp-shape { position: absolute; box-sizing: border-box; }
+    .pp-shape img { position: absolute; display: block; max-width: none; }
+    .pp-text { display: flex; flex-direction: column; white-space: pre-wrap; overflow-wrap: break-word; line-height: 1.15; color: #000; }
     .vis-row { display:flex; align-items:center; gap:10px; padding:8px 2px; color:#cfe9ff; font-size:.9rem; }
     .vis-row input { width:18px; height:18px; }
 </style>
@@ -2794,7 +2799,7 @@
       renderViewBar(kind);
       $('docTitle').textContent = item.name || 'Document';
       $('docEditBtn').hidden = kind === 'legacy' || kind === 'pdf' || kind === 'pptx';
-      const isPdf = kind === 'pdf' || kind === 'pptx';
+      const isPdf = kind === 'pdf';
       $('docZoomIn').hidden = $('docZoomOut').hidden = $('docZoomLabel').hidden = !isPdf;
       $('docBody').classList.toggle('pdf-mode', isPdf);
       if (!isPdf) docState.pdf = null;
@@ -2805,6 +2810,75 @@
       $('docModal').classList.add('open');
       pushLayer('doc');
       setTimeout(loadDoc, 30);
+    }
+
+    // ===== PowerPoint slides, drawn from the model made in the app (view only) =====
+    function pptxRender(model, container) {
+      container.innerHTML = '';
+      const deck = document.createElement('div');
+      deck.className = 'pp-deck';
+      const W = Number(model.w) || 960, H = Number(model.h) || 540;
+      const s = Math.max(0.1, (container.clientWidth - 16) / W);
+      (model.slides || []).forEach(sl => {
+        const slide = document.createElement('div');
+        slide.className = 'pp-slide';
+        slide.style.width = (W * s) + 'px';
+        slide.style.height = (H * s) + 'px';
+        slide.style.background = sl.bg || '#ffffff';
+        (sl.shapes || []).forEach(sh => slide.appendChild(pptxShapeEl(sh, s)));
+        deck.appendChild(slide);
+      });
+      container.appendChild(deck);
+    }
+    function pptxShapeEl(sh, s) {
+      const d = document.createElement('div');
+      d.className = 'pp-shape';
+      d.style.left = (sh.x * s) + 'px';
+      d.style.top = (sh.y * s) + 'px';
+      d.style.width = (sh.w * s) + 'px';
+      d.style.height = (sh.h * s) + 'px';
+      if (sh.rot) d.style.transform = `rotate(${sh.rot}deg)`;
+      if (sh.fill) d.style.background = sh.fill;
+      if (sh.line) d.style.border = `${Math.max(1, (sh.lw || 0.75) * s)}px solid ${sh.line}`;
+      if (sh.geom === 'ellipse') d.style.borderRadius = '50%';
+      else if (sh.geom === 'roundRect') d.style.borderRadius = `${Math.min(sh.w, sh.h) * 0.16 * s}px`;
+      if (sh.pic) {
+        d.style.overflow = 'hidden';
+        const cl = sh.cl || 0, cr = sh.cr || 0, ct = sh.ct || 0, cb = sh.cb || 0;
+        const cw = 1 - cl - cr, ch = 1 - ct - cb;
+        const img = document.createElement('img');
+        img.src = sh.pic;
+        img.alt = '';
+        img.style.width = (sh.w / cw * s) + 'px';
+        img.style.height = (sh.h / ch * s) + 'px';
+        img.style.left = (-cl * sh.w / cw * s) + 'px';
+        img.style.top = (-ct * sh.h / ch * s) + 'px';
+        d.appendChild(img);
+        return d;
+      }
+      if (sh.paras && sh.paras.length) {
+        d.classList.add('pp-text');
+        d.style.padding = `${(sh.ins == null ? 7.2 : sh.ins) * s}px`;
+        d.style.justifyContent = sh.anchor === 'ctr' ? 'center' : (sh.anchor === 'b' ? 'flex-end' : 'flex-start');
+        sh.paras.forEach(p => {
+          const pe = document.createElement('div');
+          pe.style.textAlign = p.align || 'left';
+          if (!p.runs || !p.runs.length) pe.style.height = ((p.size || 12) * s * 1.2) + 'px';
+          (p.runs || []).forEach(r => {
+            if (r.br) { pe.appendChild(document.createElement('br')); return; }
+            const sp = document.createElement('span');
+            sp.textContent = r.text || '';
+            sp.style.color = r.color || '#000';
+            sp.style.fontSize = ((r.size || 12) * s) + 'px';
+            if (r.bold) sp.style.fontWeight = '700';
+            if (r.italic) sp.style.fontStyle = 'italic';
+            if (r.font) sp.style.fontFamily = `"${String(r.font).replace(/["\\]/g, '')}", sans-serif`;
+            pe.appendChild(sp);
+          });
+          d.appendChild(pe);
+        });
+      }
+      return d;
     }
 
     function loadDoc() {
@@ -2818,10 +2892,11 @@
       }
       if (kind === 'pdf') return loadPdf(path, uri);
       if (kind === 'pptx') {
-        // Shown as a PDF, view only
-        const c = docCall('pptxToPdf', path, uri);
+        // Slides drawn as they are in the file (theme colours, pictures, text). View only
+        const c = docCall('pptxModel', path, uri);
         if (!c.ok) { $('docBody').innerHTML = `<div class="doc-status">This presentation could not be shown: ${docEsc(c.error)}</div>`; return; }
-        return loadPdf(c.path, '');
+        pptxRender(c, $('docBody'));
+        return;
       }
       let r;
       if (kind === 'csv' || kind === 'text') { r = docCall('docReadText', path, uri); if (r.ok) docState.model = { text: r.text || '' }; }
