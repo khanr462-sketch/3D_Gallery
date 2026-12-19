@@ -5,6 +5,34 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.graphics.Color;
+import android.content.Context;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.pdf.PdfDocument;
+import android.media.MediaScannerConnection;
+import android.os.CancellationSignal;
+import android.print.PageRange;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintDocumentInfo;
+import android.print.PrintManager;
+import android.text.Layout;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.StaticLayout;
+import android.text.TextPaint;
+import android.text.style.AbsoluteSizeSpan;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StrikethroughSpan;
+import android.text.style.StyleSpan;
+import android.text.style.TypefaceSpan;
+import android.text.style.UnderlineSpan;
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader;
+import com.tom_roush.pdfbox.pdmodel.PDDocument;
+import com.tom_roush.pdfbox.text.PDFTextStripper;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Intent;
@@ -983,6 +1011,575 @@ public static class StorageBridge {
         } catch (Exception e) {
             return docErr(e);
         }
+    }
+
+    // ---------- Word and PDF conversions ----------
+    // Word to PDF (save or print) is built from the saved .docx. PDF to Word extracts the text; pages with
+    // no selectable text are placed as pictures. PDF to images writes one JPEG per page. Each job runs in the
+    // background and reports back through window.onDocJob().
+
+    private interface DocWork {
+        void run() throws Exception;
+    }
+
+    private static final String NS_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    private static final String NS_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    private static final String NS_WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+    private static final String NS_A = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    private static final String NS_PIC = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+    private static final float PDF_W = 595f, PDF_H = 842f, PDF_M = 56f; // A4 in points
+    private static final String CONTENT_TYPES_XML = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+            + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+            + "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+            + "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+            + "<Default Extension=\"jpg\" ContentType=\"image/jpeg\"/>"
+            + "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>"
+            + "</Types>";
+    private static final String ROOT_RELS_XML = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+            + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+            + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>"
+            + "</Relationships>";
+
+    /** Starts work in the background. The result (or the error) is sent to the page as a job message. */
+    private String docStartJob(final String job, final DocWork work) {
+        new Thread(() -> {
+            try {
+                work.run();
+            } catch (Throwable t) {
+                String msg = t.getMessage() == null ? t.toString() : t.getMessage();
+                try {
+                    docJobDone(job, new JSONObject().put("ok", false).put("error", msg));
+                } catch (JSONException ignored) {
+                }
+            }
+        }).start();
+        return docOk(new JSONObject());
+    }
+
+    private void docJobDone(String job, JSONObject res) {
+        try {
+            res.put("job", job);
+            activity.evaluate("window.onDocJob && window.onDocJob(" + res + ")");
+        } catch (JSONException ignored) {
+        }
+    }
+
+    /** The folder next to the file, where new files are saved. Needs "All files" access. */
+    private static File docDir(String path) throws IOException {
+        File dir = path == null || path.isEmpty() ? null : new File(path).getParentFile();
+        if (dir == null || !dir.canWrite()) {
+            throw new IOException("Allow 'All files' access so the new file can be saved next to this one");
+        }
+        return dir;
+    }
+
+    private static String sourceName(String path, String uri) {
+        if (path != null && !path.isEmpty()) return new File(path).getName();
+        String seg = Uri.parse(uri).getLastPathSegment();
+        return seg == null ? "document" : seg;
+    }
+
+    private static String baseName(String name) {
+        int dot = name.lastIndexOf('.');
+        return dot > 0 ? name.substring(0, dot) : name;
+    }
+
+    /** A name that is not taken yet: "name.ext", then "name (1).ext", and so on. */
+    private static File uniqueFile(File dir, String base, String ext) {
+        File f = new File(dir, base + ext);
+        for (int n = 1; f.exists(); n++) f = new File(dir, base + " (" + n + ")" + ext);
+        return f;
+    }
+
+    /** The PDF as a file. Uses the original when it can be read, otherwise a copy in the app's cache. */
+    private File pdfSource(String path, String uri) throws IOException {
+        if (path != null && !path.isEmpty() && new File(path).canRead()) return new File(path);
+        File dir = new File(activity.getCacheDir(), "pdf-src");
+        dir.mkdirs();
+        File f = new File(dir, "source.pdf");
+        try (InputStream in = activity.getContentResolver().openInputStream(Uri.parse(uri))) {
+            if (in == null) throw new IOException("This file cannot be opened");
+            try (FileOutputStream out = new FileOutputStream(f)) {
+                out.write(readStream(in));
+            }
+        }
+        return f;
+    }
+
+    private static final class PdfPages {
+        final PdfDocument doc = new PdfDocument();
+        PdfDocument.Page page;
+        Canvas canvas;
+        int count;
+        float y;
+
+        void newPage() {
+            if (page != null) doc.finishPage(page);
+            count++;
+            page = doc.startPage(new PdfDocument.PageInfo.Builder(Math.round(PDF_W), Math.round(PDF_H), count).create());
+            canvas = page.getCanvas();
+            y = PDF_M;
+        }
+
+        void room(float h) {
+            if (page == null || y + h > PDF_H - PDF_M) newPage();
+        }
+
+        void finish(File f) throws IOException {
+            if (page != null) {
+                doc.finishPage(page);
+                page = null;
+            }
+            try (FileOutputStream fos = new FileOutputStream(f)) {
+                doc.writeTo(fos);
+            }
+            doc.close();
+        }
+    }
+
+    /** Draws a layout line by line, so a line is never cut between two pages. */
+    private static void drawLines(PdfPages out, Layout layout) {
+        for (int i = 0; i < layout.getLineCount(); i++) {
+            float top = layout.getLineTop(i);
+            float h = layout.getLineBottom(i) - top;
+            out.room(h);
+            out.canvas.save();
+            out.canvas.clipRect(PDF_M, out.y, PDF_W - PDF_M, out.y + h);
+            out.canvas.translate(PDF_M, out.y - top);
+            layout.draw(out.canvas);
+            out.canvas.restore();
+            out.y += h;
+        }
+    }
+
+    private static void drawText(PdfPages out, CharSequence text, Layout.Alignment align) {
+        TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        paint.setTextSize(11f);
+        paint.setColor(Color.BLACK);
+        CharSequence t = text.length() == 0 ? " " : text;
+        StaticLayout layout = StaticLayout.Builder.obtain(t, 0, t.length(), paint, Math.round(PDF_W - 2 * PDF_M))
+                .setAlignment(align)
+                .setIncludePad(false)
+                .build();
+        drawLines(out, layout);
+        out.y += 6f;
+    }
+
+    private static Layout.Alignment pdfAlign(String a) {
+        if ("center".equals(a)) return Layout.Alignment.ALIGN_CENTER;
+        if ("right".equals(a)) return Layout.Alignment.ALIGN_OPPOSITE;
+        return Layout.Alignment.ALIGN_NORMAL;
+    }
+
+    /** Bold, italic, underline, strike, size, colour and font of each run, as spans. */
+    private static CharSequence richSpans(JSONArray runs) throws JSONException {
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        int flags = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE;
+        for (int i = 0; i < runs.length(); i++) {
+            JSONObject r = runs.getJSONObject(i);
+            String t = r.optString("t", "");
+            if (t.isEmpty()) continue;
+            int s = sb.length();
+            sb.append(t);
+            int e = sb.length();
+            boolean b = r.optBoolean("b"), it = r.optBoolean("i");
+            if (b || it) {
+                sb.setSpan(new StyleSpan(b && it ? Typeface.BOLD_ITALIC : (b ? Typeface.BOLD : Typeface.ITALIC)), s, e, flags);
+            }
+            if (r.optBoolean("u")) sb.setSpan(new UnderlineSpan(), s, e, flags);
+            if (r.optBoolean("s")) sb.setSpan(new StrikethroughSpan(), s, e, flags);
+            if (r.has("sz")) sb.setSpan(new AbsoluteSizeSpan(Math.max(6, Math.round((float) r.getDouble("sz")))), s, e, flags);
+            String c = r.optString("c", "");
+            if (c.length() == 6) {
+                try {
+                    sb.setSpan(new ForegroundColorSpan(Color.parseColor("#" + c)), s, e, flags);
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+            String f = r.optString("f", "");
+            if (!f.isEmpty()) sb.setSpan(new TypefaceSpan(f), s, e, flags);
+        }
+        return sb;
+    }
+
+    private static List<String> tableLines(Element tbl) {
+        List<String> out = new ArrayList<>();
+        NodeList rows = tbl.getElementsByTagName("w:tr");
+        for (int i = 0; i < rows.getLength(); i++) {
+            NodeList cells = ((Element) rows.item(i)).getElementsByTagName("w:tc");
+            StringBuilder sb = new StringBuilder();
+            for (int c = 0; c < cells.getLength(); c++) {
+                if (c > 0) sb.append(" | ");
+                sb.append(textOfTags((Element) cells.item(c), "w:t"));
+            }
+            out.add(sb.toString());
+        }
+        return out;
+    }
+
+    private static void drawPicture(PdfPages out, byte[] img, float wantW, float wantH) {
+        Bitmap bmp = BitmapFactory.decodeByteArray(img, 0, img.length);
+        if (bmp == null) return;
+        if (wantW <= 0 || wantH <= 0) {
+            wantW = bmp.getWidth() * 0.75f;
+            wantH = bmp.getHeight() * 0.75f;
+        }
+        float maxW = PDF_W - 2 * PDF_M, maxH = PDF_H - 2 * PDF_M;
+        float scale = Math.min(1f, Math.min(maxW / wantW, maxH / wantH));
+        float dw = wantW * scale, dh = wantH * scale;
+        out.room(dh);
+        out.canvas.drawBitmap(bmp, null, new RectF(PDF_M, out.y, PDF_M + dw, out.y + dh), null);
+        out.y += dh + 6f;
+        bmp.recycle();
+    }
+
+    private static Map<String, String> relTargets(Map<String, byte[]> parts) throws Exception {
+        Map<String, String> m = new HashMap<>();
+        byte[] x = parts.get("word/_rels/document.xml.rels");
+        if (x == null) return m;
+        NodeList rs = parseXml(x).getElementsByTagName("Relationship");
+        for (int i = 0; i < rs.getLength(); i++) {
+            Element r = (Element) rs.item(i);
+            m.put(r.getAttribute("Id"), r.getAttribute("Target"));
+        }
+        return m;
+    }
+
+    private static void drawParagraphImages(PdfPages out, Element p, Map<String, byte[]> parts, Map<String, String> rels) {
+        NodeList blips = p.getElementsByTagName("a:blip");
+        NodeList extents = p.getElementsByTagName("wp:extent");
+        for (int i = 0; i < blips.getLength(); i++) {
+            String target = rels.get(((Element) blips.item(i)).getAttribute("r:embed"));
+            if (target == null) continue;
+            byte[] img = parts.get(target.startsWith("/") ? target.substring(1) : "word/" + target);
+            if (img == null) continue;
+            float w = 0, h = 0;
+            if (i < extents.getLength()) {
+                try {
+                    Element ext = (Element) extents.item(i);
+                    w = Long.parseLong(ext.getAttribute("cx")) / 12700f;
+                    h = Long.parseLong(ext.getAttribute("cy")) / 12700f;
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            drawPicture(out, img, w, h);
+        }
+    }
+
+    /** Word (.docx) to PDF, read from the saved file. */
+    private static void docxToPdfFile(byte[] docx, File out) throws Exception {
+        Map<String, byte[]> parts = readZip(docx);
+        byte[] xml = parts.get("word/document.xml");
+        if (xml == null) throw new IOException("This is not a Word (.docx) file");
+        Element body = (Element) parseXml(xml).getElementsByTagName("w:body").item(0);
+        Map<String, String> rels = relTargets(parts);
+        PdfPages pdf = new PdfPages();
+        pdf.newPage();
+        for (Element el : bodyBlocks(body)) {
+            if ("w:tbl".equals(el.getTagName())) {
+                for (String line : tableLines(el)) drawText(pdf, line, Layout.Alignment.ALIGN_NORMAL);
+                continue;
+            }
+            JSONObject b = richBlock(el);
+            if (b.optBoolean("keep")) {
+                String t = b.optString("text", "");
+                if (!t.isEmpty()) drawText(pdf, t, Layout.Alignment.ALIGN_NORMAL);
+                drawParagraphImages(pdf, el, parts, rels);
+                continue;
+            }
+            drawText(pdf, richSpans(b.getJSONArray("runs")), pdfAlign(b.optString("align", "")));
+        }
+        pdf.finish(out);
+    }
+
+    private void printPdf(final File pdf, final String name) {
+        activity.runOnUiThread(() -> {
+            PrintManager pm = (PrintManager) activity.getSystemService(Context.PRINT_SERVICE);
+            if (pm == null) return;
+            pm.print(name, new PrintDocumentAdapter() {
+                @Override
+                public void onLayout(PrintAttributes oldAttributes, PrintAttributes newAttributes,
+                                     CancellationSignal cancellationSignal, LayoutResultCallback callback, Bundle extras) {
+                    if (cancellationSignal.isCanceled()) {
+                        callback.onLayoutCancelled();
+                        return;
+                    }
+                    callback.onLayoutFinished(new PrintDocumentInfo.Builder(name)
+                            .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                            .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+                            .build(), true);
+                }
+
+                @Override
+                public void onWrite(PageRange[] pages, ParcelFileDescriptor destination,
+                                    CancellationSignal cancellationSignal, WriteResultCallback callback) {
+                    try (FileInputStream in = new FileInputStream(pdf);
+                         FileOutputStream out = new FileOutputStream(destination.getFileDescriptor())) {
+                        out.write(readStream(in));
+                        callback.onWriteFinished(new PageRange[]{PageRange.ALL_PAGES});
+                    } catch (IOException e) {
+                        callback.onWriteFailed(e.getMessage());
+                    }
+                }
+            }, new PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build());
+        });
+    }
+
+    /** Adds the file to the media library, then opens the share sheet for it. */
+    private void scanAndShare(final File f, final String mime) {
+        MediaScannerConnection.scanFile(activity, new String[]{f.getAbsolutePath()}, new String[]{mime},
+                (scannedPath, scannedUri) -> activity.runOnUiThread(() -> {
+                    Uri shareUri = scannedUri;
+                    if (shareUri == null || "file".equals(shareUri.getScheme())) {
+                        shareUri = shareableUri(Uri.fromFile(f).toString(), f.getAbsolutePath());
+                    }
+                    Intent send = new Intent(Intent.ACTION_SEND);
+                    send.setType(mime);
+                    send.putExtra(Intent.EXTRA_STREAM, shareUri);
+                    send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    activity.startActivity(Intent.createChooser(send, "Share PDF"));
+                }));
+    }
+
+    @JavascriptInterface
+    public String docExportPdf(final String path, final String uri) {
+        return docStartJob("pdf", () -> {
+            File dir = docDir(path);
+            File out = uniqueFile(dir, baseName(sourceName(path, uri)), ".pdf");
+            docxToPdfFile(readDocBytes(path, uri), out);
+            docJobDone("pdf", new JSONObject().put("ok", true).put("name", out.getName()));
+            scanAndShare(out, "application/pdf");
+        });
+    }
+
+    @JavascriptInterface
+    public String docPrint(final String path, final String uri) {
+        return docStartJob("print", () -> {
+            File dir = new File(activity.getCacheDir(), "print");
+            dir.mkdirs();
+            String name = baseName(sourceName(path, uri)) + ".pdf";
+            File out = new File(dir, name);
+            docxToPdfFile(readDocBytes(path, uri), out);
+            printPdf(out, name);
+            docJobDone("print", new JSONObject().put("ok", true));
+        });
+    }
+
+    private static byte[] renderPageJpeg(PdfRenderer renderer, int index, int width) throws IOException {
+        PdfRenderer.Page page = renderer.openPage(index);
+        try {
+            float scale = width / (float) page.getWidth();
+            Bitmap bmp = Bitmap.createBitmap(Math.round(page.getWidth() * scale),
+                    Math.round(page.getHeight() * scale), Bitmap.Config.ARGB_8888);
+            bmp.eraseColor(Color.WHITE);
+            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            bmp.compress(Bitmap.CompressFormat.JPEG, 85, bos);
+            bmp.recycle();
+            return bos.toByteArray();
+        } finally {
+            page.close();
+        }
+    }
+
+    private static void addPageBreak(Document d, Element body) {
+        Element p = d.createElement("w:p");
+        Element r = d.createElement("w:r");
+        Element br = d.createElement("w:br");
+        br.setAttribute("w:type", "page");
+        r.appendChild(br);
+        p.appendChild(r);
+        body.appendChild(p);
+    }
+
+    private static void addParagraph(Document d, Element body, StringBuilder text) {
+        if (text.length() == 0) return;
+        String clean = text.toString().replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]", "");
+        Element p = d.createElement("w:p");
+        Element r = d.createElement("w:r");
+        Element t = d.createElement("w:t");
+        t.setAttribute("xml:space", "preserve");
+        t.setTextContent(clean);
+        r.appendChild(t);
+        p.appendChild(r);
+        body.appendChild(p);
+        text.setLength(0);
+    }
+
+    /** One paragraph per line of the page; a line ending in a hyphen joins the next one. */
+    private static void addTextParagraphs(Document d, Element body, String text) {
+        StringBuilder para = new StringBuilder();
+        boolean joinNext = false;
+        for (String line : text.split("\\r?\\n")) {
+            String ln = line.trim();
+            if (ln.isEmpty()) {
+                addParagraph(d, body, para);
+                joinNext = false;
+                continue;
+            }
+            if (!joinNext) addParagraph(d, body, para);
+            para.append(ln);
+            joinNext = ln.endsWith("-") && ln.length() > 1;
+            if (joinNext) para.setLength(para.length() - 1);
+        }
+        addParagraph(d, body, para);
+    }
+
+    /** A picture (a scanned page) that fills the text width. */
+    private static void addImageParagraph(Document d, Element body, String rid, int n, int pxW, int pxH) {
+        long cx = Math.round((PDF_W - 2 * PDF_M) * 12700d);
+        long cy = Math.round(cx * (pxH / (double) pxW));
+        Element p = d.createElement("w:p");
+        Element r = d.createElement("w:r");
+        p.appendChild(r);
+        body.appendChild(p);
+        Element drawing = d.createElement("w:drawing");
+        r.appendChild(drawing);
+        Element inline = d.createElement("wp:inline");
+        drawing.appendChild(inline);
+        Element extent = d.createElement("wp:extent");
+        extent.setAttribute("cx", String.valueOf(cx));
+        extent.setAttribute("cy", String.valueOf(cy));
+        inline.appendChild(extent);
+        Element docPr = d.createElement("wp:docPr");
+        docPr.setAttribute("id", String.valueOf(n));
+        docPr.setAttribute("name", "Page " + n);
+        inline.appendChild(docPr);
+        Element graphic = d.createElement("a:graphic");
+        inline.appendChild(graphic);
+        Element data = d.createElement("a:graphicData");
+        data.setAttribute("uri", NS_PIC);
+        graphic.appendChild(data);
+        Element pic = d.createElement("pic:pic");
+        data.appendChild(pic);
+        Element nv = d.createElement("pic:nvPicPr");
+        pic.appendChild(nv);
+        Element cNv = d.createElement("pic:cNvPr");
+        cNv.setAttribute("id", String.valueOf(n));
+        cNv.setAttribute("name", "page" + n + ".jpg");
+        nv.appendChild(cNv);
+        nv.appendChild(d.createElement("pic:cNvPicPr"));
+        Element fill = d.createElement("pic:blipFill");
+        pic.appendChild(fill);
+        Element blip = d.createElement("a:blip");
+        blip.setAttribute("r:embed", rid);
+        fill.appendChild(blip);
+        Element stretch = d.createElement("a:stretch");
+        fill.appendChild(stretch);
+        stretch.appendChild(d.createElement("a:fillRect"));
+        Element spPr = d.createElement("pic:spPr");
+        pic.appendChild(spPr);
+        Element xfrm = d.createElement("a:xfrm");
+        spPr.appendChild(xfrm);
+        Element off = d.createElement("a:off");
+        off.setAttribute("x", "0");
+        off.setAttribute("y", "0");
+        xfrm.appendChild(off);
+        Element ext = d.createElement("a:ext");
+        ext.setAttribute("cx", String.valueOf(cx));
+        ext.setAttribute("cy", String.valueOf(cy));
+        xfrm.appendChild(ext);
+        Element geom = d.createElement("a:prstGeom");
+        geom.setAttribute("prst", "rect");
+        spPr.appendChild(geom);
+        geom.appendChild(d.createElement("a:avLst"));
+    }
+
+    /** PDF to Word: text is extracted page by page; a page with no text is kept as a picture. */
+    private void pdfToDocxFile(File src, File out) throws Exception {
+        PDFBoxResourceLoader.init(activity.getApplicationContext());
+        Map<String, byte[]> parts = new LinkedHashMap<>();
+        Document d = DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument();
+        Element root = d.createElement("w:document");
+        root.setAttribute("xmlns:w", NS_W);
+        root.setAttribute("xmlns:r", NS_R);
+        root.setAttribute("xmlns:wp", NS_WP);
+        root.setAttribute("xmlns:a", NS_A);
+        root.setAttribute("xmlns:pic", NS_PIC);
+        d.appendChild(root);
+        Element body = d.createElement("w:body");
+        root.appendChild(body);
+        StringBuilder rels = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+        int images = 0;
+        try (PDDocument pdf = PDDocument.load(src);
+             ParcelFileDescriptor pfd = ParcelFileDescriptor.open(src, ParcelFileDescriptor.MODE_READ_ONLY)) {
+            PdfRenderer renderer = new PdfRenderer(pfd);
+            try {
+                PDFTextStripper stripper = new PDFTextStripper();
+                stripper.setSortByPosition(true);
+                int pages = pdf.getNumberOfPages();
+                for (int i = 1; i <= pages; i++) {
+                    if (i > 1) addPageBreak(d, body);
+                    stripper.setStartPage(i);
+                    stripper.setEndPage(i);
+                    String text = stripper.getText(pdf);
+                    if (text == null || text.trim().isEmpty()) {
+                        byte[] jpg = renderPageJpeg(renderer, i - 1, 1240);
+                        BitmapFactory.Options o = new BitmapFactory.Options();
+                        o.inJustDecodeBounds = true;
+                        BitmapFactory.decodeByteArray(jpg, 0, jpg.length, o);
+                        images++;
+                        String rid = "rIdPage" + images;
+                        parts.put("word/media/page" + images + ".jpg", jpg);
+                        rels.append("<Relationship Id=\"" + rid + "\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/page" + images + ".jpg\"/>");
+                        addImageParagraph(d, body, rid, images, o.outWidth, o.outHeight);
+                    } else {
+                        addTextParagraphs(d, body, text);
+                    }
+                }
+            } finally {
+                renderer.close();
+            }
+        }
+        rels.append("</Relationships>");
+        Map<String, byte[]> all = new LinkedHashMap<>();
+        all.put("[Content_Types].xml", CONTENT_TYPES_XML.getBytes(StandardCharsets.UTF_8));
+        all.put("_rels/.rels", ROOT_RELS_XML.getBytes(StandardCharsets.UTF_8));
+        all.put("word/_rels/document.xml.rels", rels.toString().getBytes(StandardCharsets.UTF_8));
+        all.put("word/document.xml", toXmlBytes(d));
+        all.putAll(parts);
+        try (FileOutputStream fos = new FileOutputStream(out)) {
+            fos.write(writeZip(all));
+        }
+    }
+
+    @JavascriptInterface
+    public String pdfToWord(final String path, final String uri) {
+        return docStartJob("docx", () -> {
+            File dir = docDir(path);
+            File src = pdfSource(path, uri);
+            File out = uniqueFile(dir, baseName(sourceName(path, uri)), ".docx");
+            pdfToDocxFile(src, out);
+            docJobDone("docx", new JSONObject().put("ok", true).put("name", out.getName()));
+        });
+    }
+
+    @JavascriptInterface
+    public String pdfToImages(final String path, final String uri) {
+        return docStartJob("images", () -> {
+            File parent = docDir(path);
+            File src = pdfSource(path, uri);
+            String base = baseName(sourceName(path, uri));
+            try (ParcelFileDescriptor pfd = ParcelFileDescriptor.open(src, ParcelFileDescriptor.MODE_READ_ONLY)) {
+                PdfRenderer renderer = new PdfRenderer(pfd);
+                try {
+                    int count = renderer.getPageCount();
+                    File dir = uniqueFile(parent, base + " (" + count + " pages)", "");
+                    if (!dir.mkdirs()) throw new IOException("The folder could not be created");
+                    for (int i = 0; i < count; i++) {
+                        byte[] jpg = renderPageJpeg(renderer, i, 1240);
+                        try (FileOutputStream out = new FileOutputStream(
+                                new File(dir, String.format(Locale.US, "page-%03d.jpg", i + 1)))) {
+                            out.write(jpg);
+                        }
+                    }
+                    docJobDone("images", new JSONObject().put("ok", true).put("name", dir.getName()).put("count", count));
+                } finally {
+                    renderer.close();
+                }
+            }
+        });
     }
 
     private static final Map<String, String> smallThumbCache = Collections.synchronizedMap(

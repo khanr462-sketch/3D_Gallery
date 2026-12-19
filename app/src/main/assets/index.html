@@ -1294,6 +1294,12 @@
     .doc-tools input[type=color] { width: 40px; padding: 2px; }
     .doc-body.pdf-mode { touch-action: pan-x pan-y; }
     #docZoomLabel { color: #cfe9ff; font-size: 0.8rem; min-width: 52px; }
+    .doc-viewbar button.active { background: var(--accent); color: #06121f; }
+    .doc-body.reading .doc-rich { max-width: 680px; margin: 0 auto; font-size: 1.15rem; line-height: 1.85; padding: 18px 16px 60px; }
+    .doc-body.paper { background: #4a5263; padding: 18px 0 60px; }
+    .doc-body.paper .doc-rich { background: #fff; color: #111; max-width: 794px; min-height: 1000px; margin: 0 auto; padding: 72px 80px; box-sizing: border-box; box-shadow: 0 6px 24px rgba(0,0,0,.45); }
+    .doc-body.paper .doc-rich .doc-locked { color: #555; background: #eef2f7; }
+    @media (max-width: 860px) { .doc-body.paper .doc-rich { padding: 28px 18px; } }
     /* ===== v30: info, mind map, properties, aligned sort ===== */
     .tray-search-row { display: flex; gap: 8px; align-items: center; }
     .tray-search-row input { flex: 1; min-width: 0; width: auto; }
@@ -1625,6 +1631,7 @@
       <button id="docSaveBtn" type="button" title="Save" hidden>💾</button>
     </div>
     <div id="docSheets" class="doc-sheets"></div>
+    <div id="docViewBar" class="doc-tools doc-viewbar" hidden></div>
     <div id="docTools" class="doc-tools" hidden></div>
     <div id="docBody" class="doc-body"></div>
   </div>
@@ -2513,7 +2520,7 @@
       svShowUi();
     };
     // ===== Documents: reader and editor (PDF, Word, Excel, CSV, text) =====
-    const docState = { item: null, kind: '', editing: false, model: null };
+    const docState = { item: null, kind: '', editing: false, model: null, view: 'normal' };
     const DOC_KIND_BY_EXT = { pdf: 'pdf', docx: 'docx', xlsx: 'xlsx', csv: 'csv', txt: 'text' };
     function docExt(item) { return String((item && item.name) || '').split('.').pop().toLowerCase(); }
     function docEsc(s) {
@@ -2562,7 +2569,8 @@
 
     function openDoc(item) {
       const kind = DOC_KIND_BY_EXT[docExt(item)] || 'legacy';
-      docState.item = item; docState.kind = kind; docState.editing = false; docState.model = null;
+      docState.item = item; docState.kind = kind; docState.editing = false; docState.model = null; docState.view = 'normal';
+      renderViewBar(kind);
       $('docTitle').textContent = item.name || 'Document';
       $('docEditBtn').hidden = kind === 'legacy' || kind === 'pdf';
       const isPdf = kind === 'pdf';
@@ -2855,6 +2863,10 @@
       $('docSaveBtn').hidden = !docState.editing;
       $('docEditBtn').textContent = docState.editing ? '👁' : '✏️';
       $('docEditBtn').title = docState.editing ? 'Read' : 'Edit';
+      const bodyEl = $('docBody');
+      bodyEl.classList.toggle('reading', docState.view === 'read');
+      bodyEl.classList.toggle('paper', docState.view === 'print');
+      document.querySelectorAll('#docViewBar [data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === docState.view));
       $('docSheets').innerHTML = '';
       if (!m) return;
       if (docState.kind === 'docx') {
@@ -2914,7 +2926,7 @@
 
     function saveDoc() {
       const it = docState.item;
-      if (!it) return;
+      if (!it) return false;
       const [path, uri] = docPathUri(it);
       const ta = $('docText');
       let r;
@@ -2924,16 +2936,65 @@
         const sheets = docState.model.sheets.map(s => ({ name: s.name, rows: s.rows.map(row => Array.from(row, v => (v == null ? '' : String(v)))) }));
         r = docCall('docSaveXlsx', path, uri, JSON.stringify(sheets));
       }
-      if (!r || !r.ok) { showDelToast('Not saved: ' + ((r && r.error) || 'unknown error')); return; }
+      if (!r || !r.ok) { showDelToast('Not saved: ' + ((r && r.error) || 'unknown error')); return false; }
       showDelToast('Saved');
       docState.editing = false;
       loadDoc();
+      return true;
     }
+
+    // ----- Document views (Word) and conversions (Word and PDF) -----
+    function renderViewBar(kind) {
+      let html = '';
+      if (kind === 'docx') html = `
+        <button type="button" data-view="read" title="Reading view">📖 Reading</button>
+        <button type="button" data-view="print" title="Page view (print layout)">🗎 Page view</button>
+        <button type="button" data-act="pdf" title="Save as PDF next to the file and share it">📄 Save PDF</button>
+        <button type="button" data-act="print" title="Print">🖨 Print</button>`;
+      else if (kind === 'pdf') html = `
+        <button type="button" data-act="toword" title="Convert to Word (.docx)">📝 To Word</button>
+        <button type="button" data-act="toimg" title="Save each page as a picture">🖼 To images</button>`;
+      $('docViewBar').innerHTML = html;
+      $('docViewBar').hidden = !html;
+    }
+    function setDocView(v) {
+      if (v === 'read' && docState.editing) { syncDocEditor(); docState.editing = false; }
+      docState.view = docState.view === v ? 'normal' : v;
+      renderDoc();
+    }
+    function docAct(act) {
+      const it = docState.item;
+      if (!it) return;
+      if ((act === 'pdf' || act === 'print') && docState.editing && !saveDoc()) return;
+      const [path, uri] = docPathUri(it);
+      const fn = { pdf: 'docExportPdf', print: 'docPrint', toword: 'pdfToWord', toimg: 'pdfToImages' }[act];
+      const msg = { pdf: 'Making PDF…', print: 'Preparing print…', toword: 'Converting to Word…', toimg: 'Saving page pictures…' }[act];
+      const r = docCall(fn, path, uri);
+      if (!r.ok) { showDelToast(r.error || 'Not possible on this device'); return; }
+      showDelToast(msg);
+    }
+    window.onDocJob = function (j) {
+      if (!j || !j.ok) { showDelToast('Not done: ' + ((j && j.error) || 'unknown error')); return; }
+      const done = { pdf: 'PDF saved: ' + j.name, docx: 'Word file saved: ' + j.name,
+        images: 'Pictures saved in folder: ' + j.name, print: 'Sent to the printer' }[j.job] || 'Done';
+      showDelToast(done);
+      if ((j.job === 'docx' || j.job === 'images') && state.browseName !== undefined) {
+        try { browseTo(state.browseId, state.browseName, false); } catch (e) {}
+      }
+    };
+    $('docViewBar').addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.view) setDocView(b.dataset.view);
+      else if (b.dataset.act) docAct(b.dataset.act);
+    });
 
     $('docClose').onclick = () => {
       $('docModal').classList.remove('open');
       $('docBody').innerHTML = '';
       $('docSheets').innerHTML = '';
+      $('docViewBar').innerHTML = '';
+      $('docViewBar').hidden = true;
       if (docState.pdf && docState.pdf.io) docState.pdf.io.disconnect();
       docState.item = null; docState.model = null; docState.editing = false; docState.pdf = null;
       popLayer('doc');
@@ -2941,6 +3002,7 @@
     $('docEditBtn').onclick = () => {
       if (docState.editing) syncDocEditor();
       docState.editing = !docState.editing;
+      if (docState.editing && docState.view === 'read') docState.view = 'normal';
       renderDoc();
     };
     $('docSaveBtn').onclick = () => saveDoc();
