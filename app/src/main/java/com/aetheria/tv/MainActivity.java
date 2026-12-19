@@ -1813,6 +1813,177 @@ public static class StorageBridge {
         });
     }
 
+    // ---------- PowerPoint (.pptx) shown as a PDF, view only ----------
+
+    @JavascriptInterface
+    public String pptxToPdf(final String path, final String uri) {
+        try {
+            byte[] data = readDocBytes(path, uri);
+            if (data.length < 2 || data[0] != 'P' || data[1] != 'K') {
+                throw new IOException("Old .ppt files are not supported. Save the file as .pptx");
+            }
+            File dir = new File(activity.getCacheDir(), "pptx-view");
+            dir.mkdirs();
+            String name = path != null && !path.isEmpty() ? new File(path).getName() : "slides.pptx";
+            File out = new File(dir, name + ".pdf");
+            pptxToPdfFile(data, out);
+            return new JSONObject().put("ok", true).put("path", out.getAbsolutePath()).toString();
+        } catch (Exception e) {
+            String msg = e.getMessage() == null ? "could not be converted" : e.getMessage();
+            return "{\"ok\":false,\"error\":" + JSONObject.quote(msg) + "}";
+        }
+    }
+
+    private static void pptxToPdfFile(byte[] pptx, File out) throws Exception {
+        Map<String, byte[]> parts = readZip(pptx);
+        byte[] pres = parts.get("ppt/presentation.xml");
+        if (pres == null) throw new IOException("This is not a PowerPoint (.pptx) file");
+        Element sz = firstTag(parseXml(pres).getDocumentElement(), "p:sldSz");
+        float pageW = sz == null ? 960f : Long.parseLong(sz.getAttribute("cx")) / 12700f;
+        float pageH = sz == null ? 540f : Long.parseLong(sz.getAttribute("cy")) / 12700f;
+        List<String> slides = new ArrayList<>();
+        for (String k : parts.keySet()) {
+            if (k.matches("ppt/slides/slide\\d+\\.xml")) slides.add(k);
+        }
+        if (slides.isEmpty()) throw new IOException("No slides found in this file");
+        Collections.sort(slides, (a, b) -> Integer.compare(slideNumber(a), slideNumber(b)));
+        PdfDocument doc = new PdfDocument();
+        try {
+            int n = 0;
+            for (String slide : slides) {
+                n++;
+                PdfDocument.Page page = doc.startPage(new PdfDocument.PageInfo.Builder(Math.round(pageW), Math.round(pageH), n).create());
+                drawSlide(page.getCanvas(), parts, slide);
+                doc.finishPage(page);
+            }
+            try (FileOutputStream fos = new FileOutputStream(out)) {
+                doc.writeTo(fos);
+            }
+        } finally {
+            doc.close();
+        }
+    }
+
+    private static int slideNumber(String part) {
+        return Integer.parseInt(part.replaceAll("\\D", ""));
+    }
+
+    /** Draws one slide: its background, pictures, then the text boxes (placed where the slide puts them). */
+    private static void drawSlide(Canvas c, Map<String, byte[]> parts, String slidePath) throws Exception {
+        Element root = parseXml(parts.get(slidePath)).getDocumentElement();
+        boolean dark = false;
+        c.drawColor(Color.WHITE);
+        Element bg = firstTag(root, "p:bg");
+        if (bg != null) {
+            Element clr = firstTag(bg, "a:srgbClr");
+            if (clr != null) {
+                int col = colorOf(clr.getAttribute("val"), Color.WHITE);
+                c.drawColor(col);
+                dark = brightness(col) < 0.5f;
+            }
+        }
+        Map<String, String> rels = slideRelTargets(parts, slidePath);
+        for (Element pic : allTags(root, "p:pic")) {
+            float[] b = shapeBox(pic);
+            Element blip = firstTag(pic, "a:blip");
+            if (b == null || blip == null) continue;
+            String target = rels.get(blip.getAttribute("r:embed"));
+            if (target == null) continue;
+            byte[] img = parts.get(resolvePartPath(slidePath, target));
+            if (img == null) continue;
+            Bitmap bmp = BitmapFactory.decodeByteArray(img, 0, img.length);
+            if (bmp == null) continue;
+            c.drawBitmap(bmp, null, new RectF(b[0], b[1], b[0] + b[2], b[1] + b[3]), null);
+            bmp.recycle();
+        }
+        for (Element sp : allTags(root, "p:sp")) {
+            float[] b = shapeBox(sp);
+            Element body = firstTag(sp, "p:txBody");
+            if (b == null || body == null) continue;
+            StringBuilder text = new StringBuilder();
+            float size = 18f;
+            boolean bold = false;
+            for (Element p : allTags(body, "a:p")) {
+                for (Element r : allTags(p, "a:r")) {
+                    Element t = firstTag(r, "a:t");
+                    if (t == null) continue;
+                    Element rPr = firstTag(r, "a:rPr");
+                    if (rPr != null) {
+                        if (rPr.hasAttribute("sz")) size = Integer.parseInt(rPr.getAttribute("sz")) / 100f;
+                        if ("1".equals(rPr.getAttribute("b"))) bold = true;
+                    }
+                    text.append(t.getTextContent());
+                }
+                text.append('\n');
+            }
+            String s = text.toString().trim();
+            if (s.isEmpty()) continue;
+            TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+            tp.setTextSize(size);
+            tp.setColor(dark ? Color.WHITE : Color.BLACK);
+            tp.setFakeBoldText(bold);
+            StaticLayout layout = StaticLayout.Builder.obtain(s, 0, s.length(), tp, Math.max(1, Math.round(b[2]))).build();
+            c.save();
+            c.translate(b[0], b[1]);
+            layout.draw(c);
+            c.restore();
+        }
+    }
+
+    /** x, y, width, height in points, or null when the shape has no position of its own. */
+    private static float[] shapeBox(Element el) {
+        Element xfrm = firstTag(el, "a:xfrm");
+        if (xfrm == null) return null;
+        Element off = firstTag(xfrm, "a:off");
+        Element ext = firstTag(xfrm, "a:ext");
+        if (off == null || ext == null) return null;
+        return new float[]{
+                Long.parseLong(off.getAttribute("x")) / 12700f,
+                Long.parseLong(off.getAttribute("y")) / 12700f,
+                Long.parseLong(ext.getAttribute("cx")) / 12700f,
+                Long.parseLong(ext.getAttribute("cy")) / 12700f};
+    }
+
+    private static Map<String, String> slideRelTargets(Map<String, byte[]> parts, String slidePath) throws Exception {
+        Map<String, String> m = new HashMap<>();
+        byte[] x = parts.get("ppt/slides/_rels/" + new File(slidePath).getName() + ".rels");
+        if (x == null) return m;
+        for (Element r : allTags(parseXml(x).getDocumentElement(), "Relationship")) {
+            m.put(r.getAttribute("Id"), r.getAttribute("Target"));
+        }
+        return m;
+    }
+
+    private static String resolvePartPath(String slidePath, String target) {
+        if (target.startsWith("/")) return target.substring(1);
+        if (target.startsWith("../")) return "ppt/" + target.substring(3);
+        return "ppt/slides/" + target;
+    }
+
+    private static int colorOf(String hex, int fallback) {
+        try {
+            return Color.parseColor("#" + hex);
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private static float brightness(int col) {
+        return (0.299f * Color.red(col) + 0.587f * Color.green(col) + 0.114f * Color.blue(col)) / 255f;
+    }
+
+    private static Element firstTag(Element el, String tag) {
+        NodeList l = el.getElementsByTagName(tag);
+        return l.getLength() > 0 ? (Element) l.item(0) : null;
+    }
+
+    private static List<Element> allTags(Element el, String tag) {
+        List<Element> out = new ArrayList<>();
+        NodeList l = el.getElementsByTagName(tag);
+        for (int i = 0; i < l.getLength(); i++) out.add((Element) l.item(i));
+        return out;
+    }
+
     @JavascriptInterface
     public String pdfToWord(final String path, final String uri, final boolean sameLook) {
         return docStartJob("docx", () -> {
@@ -2466,7 +2637,7 @@ public static class StorageBridge {
         return out;
     }
 
-    private static final String[] DOC_EXTS = {".pdf", ".docx", ".xlsx", ".csv", ".txt", ".doc", ".xls"};
+    private static final String[] DOC_EXTS = {".pdf", ".docx", ".xlsx", ".csv", ".txt", ".doc", ".xls", ".pptx", ".ppt"};
 
     /** Documents: PDF, Word, Excel, CSV and text. Found by walking the folders, so folders with only documents show too. */
     /** Documents found by the last full scan; folder opens reuse it instead of walking the storage again. */

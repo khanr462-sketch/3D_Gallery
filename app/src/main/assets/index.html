@@ -2742,7 +2742,7 @@
     };
     // ===== Documents: reader and editor (PDF, Word, Excel, CSV, text) =====
     const docState = { item: null, kind: '', editing: false, model: null, view: 'normal' };
-    const DOC_KIND_BY_EXT = { pdf: 'pdf', docx: 'docx', xlsx: 'xlsx', csv: 'csv', txt: 'text' };
+    const DOC_KIND_BY_EXT = { pdf: 'pdf', docx: 'docx', xlsx: 'xlsx', csv: 'csv', txt: 'text', pptx: 'pptx', ppt: 'pptx' };
     function docExt(item) { return String((item && item.name) || '').split('.').pop().toLowerCase(); }
     function docEsc(s) {
       return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -2793,8 +2793,8 @@
       docState.item = item; docState.kind = kind; docState.editing = false; docState.model = null; docState.view = 'normal';
       renderViewBar(kind);
       $('docTitle').textContent = item.name || 'Document';
-      $('docEditBtn').hidden = kind === 'legacy' || kind === 'pdf';
-      const isPdf = kind === 'pdf';
+      $('docEditBtn').hidden = kind === 'legacy' || kind === 'pdf' || kind === 'pptx';
+      const isPdf = kind === 'pdf' || kind === 'pptx';
       $('docZoomIn').hidden = $('docZoomOut').hidden = $('docZoomLabel').hidden = !isPdf;
       $('docBody').classList.toggle('pdf-mode', isPdf);
       if (!isPdf) docState.pdf = null;
@@ -2817,6 +2817,12 @@
         return;
       }
       if (kind === 'pdf') return loadPdf(path, uri);
+      if (kind === 'pptx') {
+        // Shown as a PDF, view only
+        const c = docCall('pptxToPdf', path, uri);
+        if (!c.ok) { $('docBody').innerHTML = `<div class="doc-status">This presentation could not be shown: ${docEsc(c.error)}</div>`; return; }
+        return loadPdf(c.path, '');
+      }
       let r;
       if (kind === 'csv' || kind === 'text') { r = docCall('docReadText', path, uri); if (r.ok) docState.model = { text: r.text || '' }; }
       else if (kind === 'docx') { r = docCall('docReadDocxRich', path, uri); if (r.ok) docState.model = { blocks: r.paras || [] }; }
@@ -3729,7 +3735,7 @@
 
         if (item.type === 'doc' || item.type === 'file') {
           const dext = docExt(item);
-          const dglyph = { pdf: '📕', docx: '📘', doc: '📘', xlsx: '📗', xls: '📗', csv: '📗', txt: '📄' }[dext] || (item.type === 'file' ? '📎' : '📄');
+          const dglyph = { pdf: '📕', docx: '📘', doc: '📘', xlsx: '📗', xls: '📗', csv: '📗', txt: '📄', pptx: '📊', ppt: '📊' }[dext] || (item.type === 'file' ? '📎' : '📄');
           inner.classList.add('audio-tile');
           inner.innerHTML = '<span class="audio-glyph"></span><span class="audio-ext"></span>';
           inner.querySelector('.audio-glyph').textContent = dglyph;
