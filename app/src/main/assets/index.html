@@ -1300,6 +1300,19 @@
     .doc-body.paper .doc-rich { background: #fff; color: #111; max-width: 794px; min-height: 1000px; margin: 0 auto; padding: 72px 80px; box-sizing: border-box; box-shadow: 0 6px 24px rgba(0,0,0,.45); }
     .doc-body.paper .doc-rich .doc-locked { color: #555; background: #eef2f7; }
     @media (max-width: 860px) { .doc-body.paper .doc-rich { padding: 28px 18px; } }
+    /* ===== v51: bottom toolbar, minimal/all toggle, folder rows ===== */
+    .doc-foot { flex: 0 0 auto; background: #060e1c; border-top: 1px solid rgba(var(--accent-rgb),0.25); padding: 6px 8px calc(8px + env(safe-area-inset-bottom)); max-height: 46vh; overflow-y: auto; }
+    .doc-foot .doc-tools { border: 0; padding: 0 0 6px; }
+    .doc-foot-row { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; align-items: center; }
+    .doc-foot-row > button { min-width: 42px; height: 40px; padding: 0 8px; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb),0.45); background: #0b1324; color: #e6f7ff; font-size: 1rem; }
+    .doc-foot .doc-viewbar { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; padding: 0; border: 0; }
+    #docModal.min-mode .adv { display: none !important; }
+    #docMode { min-width: 48px; height: 34px; padding: 0 8px; border-radius: 8px; border: 1px solid rgba(var(--accent-rgb),0.45); background: #0b1324; color: #e6f7ff; font-size: 0.8rem; }
+    .tray-folder-row { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; width: 100%; min-height: 64px; box-sizing: border-box; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(var(--accent-rgb),0.45); background: rgba(6,14,28,0.85); cursor: pointer; }
+    .tray-folder-row .tf-icon { font-size: 1.8rem; line-height: 1; flex: 0 0 auto; }
+    .tray-folder-row .tf-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+    .tray-folder-row .tf-name { color: #eef6ff; font-weight: 700; font-size: 0.95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tray-folder-row .tf-stats { color: #9cb3d1; font-size: 0.78rem; line-height: 1.3; }
     /* ===== v30: info, mind map, properties, aligned sort ===== */
     .tray-search-row { display: flex; gap: 8px; align-items: center; }
     .tray-search-row input { flex: 1; min-width: 0; width: auto; }
@@ -1622,18 +1635,23 @@
     <div class="doc-top">
       <button id="docClose" type="button" title="Close">✕</button>
       <span id="docTitle" class="doc-title">Document</span>
-      <button id="docShare" type="button" title="Open in another app">📤</button>
-      <button id="docZoomOut" type="button" title="Zoom out" hidden>➖</button>
-      <button id="docZoomLabel" type="button" title="Actual size" hidden>100%</button>
-      <button id="docZoomIn" type="button" title="Zoom in" hidden>➕</button>
-      <button id="docOpen" type="button" title="Open with another app">↗</button>
-      <button id="docEditBtn" type="button" title="Edit">✏️</button>
       <button id="docSaveBtn" type="button" title="Save" hidden>💾</button>
+      <button id="docMode" type="button" title="Show all icons or fewer">All</button>
     </div>
     <div id="docSheets" class="doc-sheets"></div>
-    <div id="docViewBar" class="doc-tools doc-viewbar" hidden></div>
-    <div id="docTools" class="doc-tools" hidden></div>
     <div id="docBody" class="doc-body"></div>
+    <div id="docFoot" class="doc-foot">
+      <div id="docTools" class="doc-tools" hidden></div>
+      <div class="doc-foot-row">
+        <button id="docShare" type="button" title="Share">📤</button>
+        <button id="docEditBtn" type="button" title="Edit">✏️</button>
+        <button id="docZoomOut" type="button" title="Zoom out" hidden>➖</button>
+        <button id="docZoomLabel" type="button" title="Actual size" hidden>100%</button>
+        <button id="docZoomIn" type="button" title="Zoom in" hidden>➕</button>
+        <button id="docOpen" type="button" class="adv" title="Open with another app">↗</button>
+        <div id="docViewBar" class="doc-tools doc-viewbar" hidden></div>
+      </div>
+    </div>
   </div>
 
   <!-- Drawer Backdrop -->
@@ -2197,8 +2215,8 @@
     }
     function makeFolderTile(f) {
       const cell = document.createElement('div');
-      cell.className = 'tray-cell tray-folder-cell';
-      cell.innerHTML = '<div class="tray-folder-card"><div class="tf-icon">📁</div><div class="tf-text"><div class="tf-name"></div><div class="tf-stats"></div></div></div>';
+      cell.className = 'tray-folder-row';
+      cell.innerHTML = '<div class="tf-icon">📁</div><div class="tf-text"><div class="tf-name"></div><div class="tf-stats"></div></div>';
       cell.querySelector('.tf-name').textContent = f.name;
       cell.querySelector('.tf-stats').textContent = `${f.folderCount} folders · ${f.fileCount} files · ${f.sizeFormatted}`;
       cell.onclick = () => browseInto(f.id, f.name);
@@ -2829,20 +2847,20 @@
         <button type="button" data-cmd="bold" title="Bold"><b>B</b></button>
         <button type="button" data-cmd="italic" title="Italic"><i>I</i></button>
         <button type="button" data-cmd="underline" title="Underline"><u>U</u></button>
-        <button type="button" data-cmd="strikeThrough" title="Strikethrough"><s>S</s></button>
+        <button type="button" class="adv" data-cmd="strikeThrough" title="Strikethrough"><s>S</s></button>
         <select data-style="fontSize" title="Size">${sizes}</select>
-        <select data-style="fontFamily" title="Font">${fonts}</select>
-        <input type="color" data-color value="#000000" title="Colour">
-        <button type="button" data-cmd="justifyLeft" title="Align left">⇤</button>
-        <button type="button" data-cmd="justifyCenter" title="Centre">≡</button>
-        <button type="button" data-cmd="justifyRight" title="Align right">⇥</button>
-        <button type="button" data-cmd="justifyFull" title="Justify">☰</button>
+        <select class="adv" data-style="fontFamily" title="Font">${fonts}</select>
+        <input class="adv" type="color" data-color value="#000000" title="Colour">
+        <button type="button" class="adv" data-cmd="justifyLeft" title="Align left">⇤</button>
+        <button type="button" class="adv" data-cmd="justifyCenter" title="Centre">≡</button>
+        <button type="button" class="adv" data-cmd="justifyRight" title="Align right">⇥</button>
+        <button type="button" class="adv" data-cmd="justifyFull" title="Justify">☰</button>
         <button type="button" data-cmd="insertUnorderedList" title="Bullets">•</button>
         <button type="button" data-cmd="insertOrderedList" title="Numbered list">1.</button>
         <button type="button" data-block="h1" title="Heading">H1</button>
-        <button type="button" data-block="h2" title="Sub-heading">H2</button>
-        <button type="button" data-block="p" title="Normal text">¶</button>
-        <button type="button" data-cmd="removeFormat" title="Clear formatting">⌫</button>`;
+        <button type="button" class="adv" data-block="h2" title="Sub-heading">H2</button>
+        <button type="button" class="adv" data-block="p" title="Normal text">¶</button>
+        <button type="button" class="adv" data-cmd="removeFormat" title="Clear formatting">⌫</button>`;
       // keep the text selection when a toolbar button is pressed
       t.addEventListener('mousedown', e => { if (!['SELECT', 'INPUT'].includes(e.target.tagName)) e.preventDefault(); });
       t.addEventListener('click', e => {
@@ -2947,8 +2965,8 @@
     function renderViewBar(kind) {
       let html = '';
       if (kind === 'docx') html = `
-        <button type="button" data-view="read" title="Reading view">📖 Reading</button>
-        <button type="button" data-view="print" title="Page view (print layout)">🗎 Page view</button>
+        <button type="button" class="adv" data-view="read" title="Reading view">📖 Reading</button>
+        <button type="button" class="adv" data-view="print" title="Page view (print layout)">🗎 Page view</button>
         <button type="button" data-act="pdf" title="Save as PDF next to the file and share it">📄 Save PDF</button>
         <button type="button" data-act="print" title="Print">🖨 Print</button>`;
       else if (kind === 'pdf') html = `
@@ -2982,6 +3000,16 @@
         try { browseTo(state.browseId, state.browseName, false); } catch (e) {}
       }
     };
+    function setDocMode(minimal) {
+      $('docModal').classList.toggle('min-mode', minimal);
+      $('docMode').textContent = minimal ? 'All' : 'Min';
+      $('docMode').title = minimal ? 'Show all icons' : 'Show fewer icons';
+      try { localStorage.setItem('docMinMode', minimal ? '1' : '0'); } catch (e) {}
+    }
+    let docMinStored = null;
+    try { docMinStored = localStorage.getItem('docMinMode'); } catch (e) {}
+    setDocMode(docMinStored !== '0');
+    $('docMode').onclick = () => setDocMode(!$('docModal').classList.contains('min-mode'));
     $('docViewBar').addEventListener('click', e => {
       const b = e.target.closest('button');
       if (!b) return;
