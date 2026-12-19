@@ -57,6 +57,7 @@
       contain: strict;
     }
 
+    body.no-backdrop .bg-blur-layer { opacity: 0 !important; }
     .bg-blur-layer {
       position: absolute;
       top: -80px;
@@ -4245,6 +4246,13 @@
       ];
     }
 
+    // Previous and next photos take the Background Blur amount (at least 8px); the centre photo stays sharp
+    function neighbourBlur(media) {
+      const px = Math.max(8, Number($('blurSlider').value) || 0);
+      media.style.filter = `blur(${px}px)`;
+      media.style.transform = 'scale(1.12)';
+    }
+
     function renderStage() {
       const list = stageList();
       const mode = $('csViewMode').dataset.value;
@@ -4253,6 +4261,8 @@
       const spatial3D = $('spatial3DStage');
 
       $('spatialOptions').style.display = mode === '3d-spatial' ? 'block' : 'none';
+      // Spatial mode has no full-screen blur behind it; the neighbour photos carry the blur instead
+      document.body.classList.toggle('no-backdrop', mode === '3d-spatial');
 
       singleFrame.style.display = 'none';
       view3D.classList.remove('active');
@@ -4304,6 +4314,7 @@
 
           const media = document.createElement('img');
           media.src = isFront ? item.url : (item.thumb || item.url);
+          if (!isFront) neighbourBlur(media);
           if (state.autoEnhance) media.classList.add('auto-enhance');
 
           card.onclick = () => {
@@ -4366,6 +4377,7 @@
 
           const media = document.createElement('img');
           media.src = isFront ? item.url : (item.thumb || item.url);
+          if (!isFront) neighbourBlur(media);
           if (state.autoEnhance) media.classList.add('auto-enhance');
 
           tile.onclick = () => {
