@@ -59,7 +59,14 @@
 
     body.no-backdrop .bg-blur-layer { opacity: 0 !important; }
     /* Neighbour photos: blurred, shaped, no square frame */
-    .spatial-tile.nb, .carousel-card.nb { border: none !important; box-shadow: 0 10px 26px rgba(0,0,0,.55) !important; background: transparent !important; }
+    .spatial-tile.nb, .carousel-card.nb { border: none !important; box-shadow: none !important; background: transparent !important; }
+    /* Transparent glass: translucent rim with the photo inset inside the shape */
+    .glass-on .spatial-tile.nb, .glass-on .carousel-card.nb {
+      background: rgba(255,255,255,0.14) !important;
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      box-shadow: 0 10px 26px rgba(0,0,0,.45) !important;
+    }
+    .glass-on .nb img { width: 84% !important; height: 84% !important; margin: 8%; object-fit: cover; border-radius: 6px; }
     /* Header and bottom bar hide after a few seconds without touch */
     #bottomControls { transition: opacity 0.3s ease; }
     body.chrome-hidden #topBar, body.chrome-hidden #bottomControls { opacity: 0 !important; pointer-events: none; }
@@ -1855,13 +1862,12 @@
     <!-- Menu 4: Background Blur & AI Enhance -->
     <div class="menu-accordion" data-menu="4">
       <button class="menu-acc-header" type="button">
-        <span>4. Backdrop Blur &amp; Enhance</span>
+        <span>4. Transparent Glass &amp; Enhance</span>
         <span class="chevron">▼</span>
       </button>
       <div class="menu-acc-body">
-        <div class="field-label"><span>Background Blur</span><span id="blurVal">28px</span></div>
-        <input id="blurSlider" type="range" min="0" max="60" value="28" />
         <div class="row-btns">
+          <button id="glassBtn" type="button">Transparent Glass: ON</button>
           <button id="enhanceBtn" type="button">AI Auto-Enhance: OFF</button>
         </div>
       </div>
@@ -4251,17 +4257,10 @@
       ];
     }
 
-    // Previous and next photos take the Background Blur amount (at least 8px); the centre photo stays sharp
-    function neighbourBlur(media) {
-      const px = Math.max(8, Number($('blurSlider').value) || 0);
-      media.style.filter = `blur(${px}px)`;
-      media.style.transform = 'scale(1.12)';
-    }
-
     // Centre photo fills the screen; neighbour photos are a smaller shape along its bottom edge
     function stageGeom() {
       const vw = window.innerWidth, vh = window.innerHeight;
-      const nw = Math.round(Math.min(vw * 0.42, 300));
+      const nw = Math.round(vw * 0.20);
       return { fw: Math.round(vw - 16), fh: Math.round(vh - 16), nw, nh: nw };
     }
 
@@ -4332,7 +4331,7 @@
           card.style.width = (isFront ? g.fw : g.nw) + 'px';
           card.style.height = (isFront ? g.fh : g.nh) + 'px';
           card.style.background = isFront ? '#000' : 'transparent';
-          const tx = isFront ? 0 : slot * g.nw * 0.8;
+          const tx = isFront ? 0 : slot * g.nw * 1.2;
           const ty = isFront ? 0 : g.fh / 2 - g.nh * 0.3;
           const tz = isFront ? 40 : 60;
           const ry = isFront ? 0 : slot * -22;
@@ -4344,7 +4343,6 @@
           media.src = isFront ? item.url : (item.thumb || item.url);
           if (state.autoEnhance) media.classList.add('auto-enhance');
           if (isFront) media.style.objectFit = 'contain';
-          else neighbourBlur(media);
 
           card.onclick = () => {
             if (!isFront) {
@@ -4376,7 +4374,7 @@
           tile.style.height = (isFront ? g.fh : g.nh) + 'px';
           tile.style.background = isFront ? '#000' : 'transparent';
 
-          const tx = isFront ? 0 : slot * g.nw * 0.8;
+          const tx = isFront ? 0 : slot * g.nw * 1.2;
           const ty = isFront ? 0 : g.fh / 2 - g.nh * 0.3;
           const tz = isFront ? 50 : 60;
           const ry = isFront ? 0 : slot * (pattern === 'triangle-pyramid' ? -20 : -26);
@@ -4388,7 +4386,6 @@
           media.src = isFront ? item.url : (item.thumb || item.url);
           if (state.autoEnhance) media.classList.add('auto-enhance');
           if (isFront) media.style.objectFit = 'contain';
-          else neighbourBlur(media);
 
           tile.onclick = () => {
             if (!isFront) {
@@ -4476,9 +4473,13 @@
       $('restoreTopBtn').style.display = 'none';
     };
 
-    $('blurSlider').oninput = e => {
-      document.documentElement.style.setProperty('--bg-blur', e.target.value + 'px');
-      $('blurVal').textContent = e.target.value + 'px';
+    // Transparent glass rim around the previous and next photos
+    state.glass = true;
+    document.body.classList.add('glass-on');
+    $('glassBtn').onclick = () => {
+      state.glass = !state.glass;
+      document.body.classList.toggle('glass-on', state.glass);
+      $('glassBtn').textContent = 'Transparent Glass: ' + (state.glass ? 'ON' : 'OFF');
     };
     $('radiusSlider').oninput = e => {
       document.documentElement.style.setProperty('--frame-radius', e.target.value + 'px');
