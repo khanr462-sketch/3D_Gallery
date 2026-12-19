@@ -3814,7 +3814,7 @@
               openVideoWithSound(item);
             } else {
               // Double click image -> view image on stage in selected menu mode
-              state.index = Math.max(0, getCurrentList().indexOf(item));
+              state.index = Math.max(0, stageList().indexOf(item));
               closeFolderToStage();
               renderStage();
             }
@@ -3987,14 +3987,14 @@
 
     // Native Share & Native Delete on Stage
     function shareActiveItem() {
-      const list = getCurrentList();
+      const list = stageList();
       const item = list[state.index];
       if (!item || !window.AndroidDirectStorage) return;
       window.AndroidDirectStorage.shareMedia(item.contentUri, item.path, item.mime);
     }
 
     function deleteActiveItem() {
-      const list = getCurrentList();
+      const list = stageList();
       const item = list[state.index];
       if (!item || !window.AndroidDirectStorage) return;
       if (confirm(`Delete "${item.name}" from device storage?`)) {
@@ -4021,8 +4021,12 @@
       };
     }
 
-    function getCurrentList() {
+    function stageList() {
       return (state.items || []).filter(it => it.type !== 'audio' && it.type !== 'doc');
+    }
+    // The stage shows photos only; videos, audio and documents open in their own players from the tray
+    function stageList() {
+      return (state.items || []).filter(it => it.type === 'image');
     }
 
     function pickAnimationClass() {
@@ -4052,7 +4056,7 @@
     }
 
     function renderStage() {
-      const list = getCurrentList();
+      const list = stageList();
       const mode = $('csViewMode').dataset.value;
       const singleFrame = $('singleFrame');
       const view3D = $('view3D');
@@ -4079,16 +4083,9 @@
             <span style="color:var(--accent);flex-shrink:0;">${activeItem.sizeFormatted} (${state.index + 1}/${list.length})</span>
           </div>
         `;
-        const el = document.createElement(activeItem.type === 'video' ? 'video' : 'img');
+        const el = document.createElement('img');
         el.src = activeItem.url;
         el.className = pickAnimationClass() + (state.autoEnhance ? ' auto-enhance' : '');
-        if (activeItem.type === 'video') {
-          el.autoplay = state.playing;
-          el.loop = true;
-          el.muted = false;
-          el.playsInline = true;
-          el.controls = true;
-        }
         singleFrame.appendChild(el);
         return;
       }
@@ -4115,22 +4112,14 @@
           card.style.opacity = isFront ? '1' : '0.68';
           card.style.zIndex = isFront ? '20' : '10';
 
-          const media = document.createElement(item.type === 'video' && isFront ? 'video' : 'img');
+          const media = document.createElement('img');
           media.src = isFront ? item.url : (item.thumb || item.url);
           if (state.autoEnhance) media.classList.add('auto-enhance');
-          if (item.type === 'video' && isFront) {
-            media.muted = false;
-            media.autoplay = state.playing;
-            media.loop = true;
-            media.playsInline = true;
-          }
 
           card.onclick = () => {
             if (!isFront) {
               state.index = idx;
               renderStage();
-            } else if (item.type === 'video') {
-              media.paused ? media.play() : media.pause();
             }
           };
 
@@ -4185,22 +4174,14 @@
           tile.style.opacity = isFront ? '1' : '0.72';
           tile.style.zIndex = isFront ? '20' : '10';
 
-          const media = document.createElement(item.type === 'video' && isFront ? 'video' : 'img');
+          const media = document.createElement('img');
           media.src = isFront ? item.url : (item.thumb || item.url);
           if (state.autoEnhance) media.classList.add('auto-enhance');
-          if (item.type === 'video' && isFront) {
-            media.muted = false;
-            media.loop = true;
-            media.playsInline = true;
-            if (state.playing) media.autoplay = true;
-          }
 
           tile.onclick = () => {
             if (!isFront) {
               state.index = idx;
               renderStage();
-            } else if (item.type === 'video') {
-              media.paused ? media.play() : media.pause();
             }
           };
 
@@ -4217,14 +4198,14 @@
     }
 
     function nextSlide() {
-      const list = getCurrentList();
+      const list = stageList();
       if (!list.length) return;
       state.index = (state.index + 1) % list.length;
       renderStage();
     }
 
     function prevSlide() {
-      const list = getCurrentList();
+      const list = stageList();
       if (!list.length) return;
       state.index = (state.index - 1 + list.length) % list.length;
       renderStage();
@@ -4448,8 +4429,7 @@
       clearInterval(state.timer);
       if (!state.playing) return;
       state.timer = setInterval(() => {
-        const item = getCurrentList()[state.index];
-        if (item && item.type === 'video') return;
+        const item = stageList()[state.index];
         nextSlide();
       }, 4500);
     };
@@ -4684,7 +4664,7 @@
     };
 
     async function deleteActiveItemNow() {
-      const item = getCurrentList()[state.index];
+      const item = stageList()[state.index];
       if (!item) return;
       const ok = await askDeleteConfirm([item.name]);
       if (ok) removeItems([item]);
