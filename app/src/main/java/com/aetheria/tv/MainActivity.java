@@ -665,6 +665,13 @@ public static class StorageBridge {
                 }
                 parts.put(part, toXmlBytes(sd));
             }
+            // Ask Excel to recalculate formulas when the file opens, so results match the edited values
+            Document wbDoc = parseXml(parts.get("xl/workbook.xml"));
+            NodeList calc = wbDoc.getElementsByTagName("calcPr");
+            if (calc.getLength() > 0) {
+                ((Element) calc.item(0)).setAttribute("fullCalcOnLoad", "1");
+                parts.put("xl/workbook.xml", toXmlBytes(wbDoc));
+            }
             writeDocBytes(path, writeZip(parts));
             return docOk(new JSONObject());
         } catch (Exception e) {
@@ -834,6 +841,12 @@ public static class StorageBridge {
         } catch (Exception e) {
             return "";
         }
+    }
+
+    /** True when the app can read every folder (Android 11+ needs "All files" access for documents). */
+    @JavascriptInterface
+    public boolean hasAllFilesAccess() {
+        return Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager();
     }
 
     @JavascriptInterface
@@ -1170,7 +1183,8 @@ public static class StorageBridge {
         List<Item> all = docCache;
         if (all == null) {
             all = scanDocsOnDisk(null);
-            docCache = all;
+            // Without all-files access the walk sees only part of the phone: do not keep that result
+            if (hasAllFilesAccess()) docCache = all;
         }
         List<Item> out = new ArrayList<>();
         for (Item it : all) {

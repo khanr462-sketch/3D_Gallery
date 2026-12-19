@@ -3008,7 +3008,29 @@
       document.querySelectorAll('.type-opt').forEach(b => b.classList.toggle('active', b.dataset.ttype === t));
       $('trayTypeBtn').textContent = TRAY_TYPE_LABELS[t] + ' ▼';
       $('trayTypePanel').classList.remove('open');
+      if (t === 'doc') checkDocumentAccess();
       renderTrayItems();
+    }
+    // Documents need "All files" access on Android 11 and newer. Ask for it, then reload the folder once granted.
+    function checkDocumentAccess() {
+      const b = window.AndroidDirectStorage;
+      let granted = true;
+      try { granted = !b || typeof b.hasAllFilesAccess !== 'function' || b.hasAllFilesAccess(); } catch (e) {}
+      if (!granted) {
+        state.docsNeedReload = true;
+        showDelToast('Documents need "All files" access. Allow it on the Settings page that opens.');
+        try { b.requestAllFilesAccess(); } catch (e) {}
+        return;
+      }
+      if (state.docsNeedReload) {
+        state.docsNeedReload = false;
+        autoScanStorage();
+        if (state.activeFolderId) { try { b.loadFolderItemsAsync(state.activeFolderId); } catch (e) {} }
+        setTimeout(() => { if (state.trayType === 'doc') renderTrayItems(); }, 1500);
+        return;
+      }
+      const n = (state.items || []).filter(it => it.type === 'doc').length;
+      showDelToast(n ? n + ' document(s) in this folder' : 'No documents in this folder');
     }
     document.querySelectorAll('.type-opt').forEach(btn => {
       btn.addEventListener('click', () => setTrayType(btn.dataset.ttype));
