@@ -2191,7 +2191,7 @@ public static class StorageBridge {
     }
 
     /** Insets (top, right, bottom, left) in points from a bodyPr, using the defaults where not set. */
-    private static JSONArray insets(Element bp, double t, double r, double b, double l) {
+    private static JSONArray insets(Element bp, double t, double r, double b, double l) throws Exception {
         if (bp != null) {
             if (bp.hasAttribute("tIns")) t = Double.parseDouble(bp.getAttribute("tIns")) / 12700.0;
             if (bp.hasAttribute("rIns")) r = Double.parseDouble(bp.getAttribute("rIns")) / 12700.0;
