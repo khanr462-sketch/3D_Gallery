@@ -2859,7 +2859,8 @@
       }
       if (sh.paras && sh.paras.length) {
         d.classList.add('pp-text');
-        d.style.padding = `${(sh.ins == null ? 7.2 : sh.ins) * s}px`;
+        const pad = sh.pad || [3.6, 7.2, 3.6, 7.2];
+        d.style.padding = `${pad[0] * s}px ${pad[1] * s}px ${pad[2] * s}px ${pad[3] * s}px`;
         if (sh.clip) d.style.overflow = 'hidden';
         d.style.justifyContent = sh.anchor === 'ctr' ? 'center' : (sh.anchor === 'b' ? 'flex-end' : 'flex-start');
         sh.paras.forEach(p => {

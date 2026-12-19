@@ -2111,7 +2111,8 @@ public static class StorageBridge {
             Element na = bp == null ? null : childTag(bp, "a:normAutofit");
             o.put("fs", na == null || !na.hasAttribute("fontScale") ? 1.0 : Double.parseDouble(na.getAttribute("fontScale")) / 100000.0);
             o.put("ls", na == null || !na.hasAttribute("lnSpcReduction") ? 1.0 : 1.0 - Double.parseDouble(na.getAttribute("lnSpcReduction")) / 100000.0);
-            o.put("ins", bp != null && bp.hasAttribute("lIns") ? Double.parseDouble(bp.getAttribute("lIns")) / 12700.0 : 7.2);
+            // Text insets (pt) on each side; PowerPoint's defaults are 7.2 left/right and 3.6 top/bottom
+            o.put("pad", insets(bp, 3.6, 7.2, 3.6, 7.2));
             Element ph = firstTag(sp, "p:ph");
             String phType = ph == null ? "" : ph.getAttribute("type");
             double defSize = "title".equals(phType) || "ctrTitle".equals(phType) ? 40 : 20;
@@ -2189,6 +2190,17 @@ public static class StorageBridge {
         out.put(o);
     }
 
+    /** Insets (top, right, bottom, left) in points from a bodyPr, using the defaults where not set. */
+    private static JSONArray insets(Element bp, double t, double r, double b, double l) {
+        if (bp != null) {
+            if (bp.hasAttribute("tIns")) t = Double.parseDouble(bp.getAttribute("tIns")) / 12700.0;
+            if (bp.hasAttribute("rIns")) r = Double.parseDouble(bp.getAttribute("rIns")) / 12700.0;
+            if (bp.hasAttribute("bIns")) b = Double.parseDouble(bp.getAttribute("bIns")) / 12700.0;
+            if (bp.hasAttribute("lIns")) l = Double.parseDouble(bp.getAttribute("lIns")) / 12700.0;
+        }
+        return new JSONArray().put(t).put(r).put(b).put(l);
+    }
+
     /** Space before or after a paragraph, in points (spcPts is in hundredths of a point). */
     private static double spacePts(Element pPr, String tag) {
         Element pts = childTag(childTag(pPr, tag), "a:spcPts");
@@ -2228,7 +2240,7 @@ public static class StorageBridge {
                 String fill = tcPr == null ? null : resolveColor(colorChild(childTag(tcPr, "a:solidFill")), ctx);
                 JSONObject o = new JSONObject().put("x", x / 12700.0).put("y", y / 12700.0)
                         .put("w", cw / 12700.0).put("h", rowH / 12700.0)
-                        .put("geom", "rect").put("line", "#bfbfbf").put("lw", 0.5).put("ins", 3.6).put("clip", true)
+                        .put("geom", "rect").put("line", "#bfbfbf").put("lw", 0.5).put("pad", insets(null, 3.6, 3.6, 3.6, 3.6)).put("clip", true)
                         .put("fs", 1.0).put("ls", 1.0);
                 if (fill != null) o.put("fill", fill);
                 if (tcPr != null && "ctr".equals(tcPr.getAttribute("anchor"))) o.put("anchor", "ctr");
