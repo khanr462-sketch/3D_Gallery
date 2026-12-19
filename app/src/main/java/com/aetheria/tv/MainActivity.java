@@ -1426,11 +1426,42 @@ public static class StorageBridge {
         addParagraph(d, body, para);
     }
 
-    /** A picture (a scanned page) that fills the text width. */
-    private static void addImageParagraph(Document d, Element body, String rid, int n, int pxW, int pxH) {
-        long cx = Math.round((PDF_W - 2 * PDF_M) * 12700d);
+    /** Page size (A4) and margins for the Word file. */
+    private static void addPageSetup(Document d, Element body, int margin) {
+        Element sp = d.createElement("w:sectPr");
+        Element sz = d.createElement("w:pgSz");
+        sz.setAttribute("w:w", "11906");
+        sz.setAttribute("w:h", "16838");
+        sp.appendChild(sz);
+        Element mar = d.createElement("w:pgMar");
+        mar.setAttribute("w:top", String.valueOf(margin));
+        mar.setAttribute("w:right", String.valueOf(margin));
+        mar.setAttribute("w:bottom", String.valueOf(margin));
+        mar.setAttribute("w:left", String.valueOf(margin));
+        mar.setAttribute("w:header", "0");
+        mar.setAttribute("w:footer", "0");
+        mar.setAttribute("w:gutter", "0");
+        sp.appendChild(mar);
+        body.appendChild(sp);
+    }
+
+    /** A page picture, width cx EMU. newPage starts it on a new Word page. */
+    private static void addImageParagraph(Document d, Element body, String rid, int n, int pxW, int pxH,
+                                          long cx, boolean center, boolean newPage) {
         long cy = Math.round(cx * (pxH / (double) pxW));
         Element p = d.createElement("w:p");
+        Element pPr = d.createElement("w:pPr");
+        if (newPage) pPr.appendChild(d.createElement("w:pageBreakBefore"));
+        Element spacing = d.createElement("w:spacing");
+        spacing.setAttribute("w:before", "0");
+        spacing.setAttribute("w:after", "0");
+        pPr.appendChild(spacing);
+        if (center) {
+            Element jc = d.createElement("w:jc");
+            jc.setAttribute("w:val", "center");
+            pPr.appendChild(jc);
+        }
+        p.appendChild(pPr);
         Element r = d.createElement("w:r");
         p.appendChild(r);
         body.appendChild(p);
@@ -1486,8 +1517,9 @@ public static class StorageBridge {
         geom.appendChild(d.createElement("a:avLst"));
     }
 
-    /** PDF to Word: text is extracted page by page; a page with no text is kept as a picture. */
-    private void pdfToDocxFile(File src, File out) throws Exception {
+    /** PDF to Word. Same look: each page is a picture, so it matches the PDF. Editable: the text is extracted
+     *  page by page; a page with no text is kept as a picture. */
+    private void pdfToDocxFile(File src, File out, boolean sameLook) throws Exception {
         PDFBoxResourceLoader.init(activity.getApplicationContext());
         Map<String, byte[]> parts = new LinkedHashMap<>();
         Document d = DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument();
@@ -1502,6 +1534,10 @@ public static class StorageBridge {
         root.appendChild(body);
         StringBuilder rels = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
                 + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+        // Same look: the page picture fills 98% of the A4 width, with no margins
+        // Editable: the text width inside 2 cm margins
+        long pictureEmu = sameLook ? Math.round(11906L * 635 * 0.98) : Math.round((11906 - 2 * 1134) * 635d);
+        int margin = sameLook ? 0 : 1134;
         int images = 0;
         try (PDDocument pdf = PDDocument.load(src);
              ParcelFileDescriptor pfd = ParcelFileDescriptor.open(src, ParcelFileDescriptor.MODE_READ_ONLY)) {
@@ -1511,11 +1547,13 @@ public static class StorageBridge {
                 stripper.setSortByPosition(true);
                 int pages = pdf.getNumberOfPages();
                 for (int i = 1; i <= pages; i++) {
-                    if (i > 1) addPageBreak(d, body);
-                    stripper.setStartPage(i);
-                    stripper.setEndPage(i);
-                    String text = stripper.getText(pdf);
-                    if (text == null || text.trim().isEmpty()) {
+                    String text = "";
+                    if (!sameLook) {
+                        stripper.setStartPage(i);
+                        stripper.setEndPage(i);
+                        text = stripper.getText(pdf);
+                    }
+                    if (sameLook || text == null || text.trim().isEmpty()) {
                         byte[] jpg = renderPageJpeg(renderer, i - 1, 1240);
                         BitmapFactory.Options o = new BitmapFactory.Options();
                         o.inJustDecodeBounds = true;
@@ -1524,8 +1562,9 @@ public static class StorageBridge {
                         String rid = "rIdPage" + images;
                         parts.put("word/media/page" + images + ".jpg", jpg);
                         rels.append("<Relationship Id=\"" + rid + "\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/page" + images + ".jpg\"/>");
-                        addImageParagraph(d, body, rid, images, o.outWidth, o.outHeight);
+                        addImageParagraph(d, body, rid, images, o.outWidth, o.outHeight, pictureEmu, sameLook, i > 1 && sameLook);
                     } else {
+                        if (i > 1) addPageBreak(d, body);
                         addTextParagraphs(d, body, text);
                     }
                 }
@@ -1534,6 +1573,7 @@ public static class StorageBridge {
             }
         }
         rels.append("</Relationships>");
+        addPageSetup(d, body, margin);
         Map<String, byte[]> all = new LinkedHashMap<>();
         all.put("[Content_Types].xml", CONTENT_TYPES_XML.getBytes(StandardCharsets.UTF_8));
         all.put("_rels/.rels", ROOT_RELS_XML.getBytes(StandardCharsets.UTF_8));
@@ -1546,12 +1586,13 @@ public static class StorageBridge {
     }
 
     @JavascriptInterface
-    public String pdfToWord(final String path, final String uri) {
+    public String pdfToWord(final String path, final String uri, final boolean sameLook) {
         return docStartJob("docx", () -> {
             File dir = docDir(path);
             File src = pdfSource(path, uri);
-            File out = uniqueFile(dir, baseName(sourceName(path, uri)), ".docx");
-            pdfToDocxFile(src, out);
+            String base = baseName(sourceName(path, uri));
+            File out = uniqueFile(dir, sameLook ? base : base + " (editable)", ".docx");
+            pdfToDocxFile(src, out, sameLook);
             docJobDone("docx", new JSONObject().put("ok", true).put("name", out.getName()));
         });
     }
